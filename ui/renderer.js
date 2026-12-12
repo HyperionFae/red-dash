@@ -302,6 +302,7 @@ function updateDeleteBtn() {
 async function switchWorkspace(name) {
   await flushNote()
   focusTools = null; currentFocusKey = null; hideFocusBar()
+  selectedNodeId = null
   const res = await api.invoke('set-workspace', name)
   currentOutDir = res.outputDir
   target.workspace = res.workspace
@@ -310,6 +311,7 @@ async function switchWorkspace(name) {
   await loadBox()
   refreshOutput(); renderExamples()
   if (activeTab === 'notes' || activeTab === 'loot') loadNote(activeTab)
+  if (mapOpen) renderMap()
 }
 selWs.onchange = () => { if (selWs.value) switchWorkspace(selWs.value) }
 
@@ -725,7 +727,7 @@ function clearOutputView() {
 let outputRefreshTimer
 api.on('output-changed', () => {
   clearTimeout(outputRefreshTimer)
-  outputRefreshTimer = setTimeout(() => { refreshOutput(); autoPorts(); if (activeTab === 'map') renderMap() }, 250)
+  outputRefreshTimer = setTimeout(() => { refreshOutput(); autoPorts(); if (mapOpen) renderMap() }, 250)
 })
 $('btn-refresh-output').onclick = refreshOutput
 // keep the "2m ago" labels honest
@@ -829,7 +831,7 @@ function renderWhatweb(txt) {
 
 // ---------- NOTES / LOOT TABS ----------
 let activeTab = 'output'
-const tabButtons = { output: $('tab-output'), map: $('tab-map'), notes: $('tab-notes'), loot: $('tab-loot'), creds: $('tab-creds'), checklist: $('tab-checklist'), log: $('tab-log') }
+const tabButtons = { output: $('tab-output'), notes: $('tab-notes'), loot: $('tab-loot'), creds: $('tab-creds'), checklist: $('tab-checklist'), log: $('tab-log') }
 const notesView = $('notes-view')
 const lootView = $('loot-view')
 const savedMsg = $('note-saved-msg')
@@ -871,7 +873,6 @@ async function switchTab(tab) {
   activeTab = tab
   for (const [k, btn] of Object.entries(tabButtons)) btn.classList.toggle('active', k === tab)
   $('output-pane').classList.toggle('hidden', tab !== 'output')
-  $('map-pane').classList.toggle('hidden', tab !== 'map')
   notesView.classList.toggle('hidden', tab !== 'notes')
   lootView.classList.toggle('hidden', tab !== 'loot')
   $('creds-pane').classList.toggle('hidden', tab !== 'creds')
@@ -882,7 +883,6 @@ async function switchTab(tab) {
   if (tab === 'creds') { renderCreds(); if (target.workspace) $('cred-user').focus() }
   if (tab === 'checklist') { renderChecklist(); if (target.workspace) $('check-input').focus() }
   if (tab === 'log') renderLog()
-  if (tab === 'map') renderMap()
 }
 for (const tab of Object.keys(tabButtons)) tabButtons[tab].onclick = () => switchTab(tab)
 window.addEventListener('beforeunload', () => { if (noteDirty) flushNote() })
@@ -1162,13 +1162,17 @@ $('report-pdf').onclick = () => saveReport('pdf')
 $('report-html').onclick = () => saveReport('html')
 $('report-copy').onclick = async () => { const ok = await api.invoke('copy-text', reportMd); toast(ok ? 'Markdown copied' : 'Copy failed') }
 
-// ---------- MAP (attack tree) ----------
-// A branching picture of the box: target -> open ports -> the steps you ran
-// against each. The whole thing is derived in the main process from this box's
-// nmap scans and command log, so it fills in by itself. Click a port to aim the
-// playbook at it; click a step to run it again.
+// ---------- ATTACK MAP (full-window) ----------
+// A branching picture of the whole box: target -> open ports -> the steps you
+// ran against each -> what each step found, with the box's goals off to the
+// side. It's all derived in the main process from this box's nmap scans, its
+// command log and the files those commands wrote, so it fills in by itself.
+// Click a node to inspect it and act: aim the playbook at a port, re-run a step,
+// or dig deeper into a finding.
+let mapOpen = false
 let focusTools = null        // Set of playbook tool-groups to show, or null for all
-let currentFocusKey = null   // which service the playbook is aimed at (for highlighting)
+let currentFocusKey = null   // which service the playbook is aimed at
+let selectedNodeId = null
 
 // service name (from nmap) -> which playbook groups matter, and a short label
 const SERVICE_FOCUS = [
@@ -1185,69 +1189,78 @@ const SERVICE_FOCUS = [
 ]
 function focusFor(service) { return SERVICE_FOCUS.find(f => f.match.test(service || '')) || null }
 
-function showFocusBar(text) {
-  $('focus-text').textContent = text
-  $('focus-bar').classList.remove('hidden')
-}
+function showFocusBar(text) { $('focus-text').textContent = text; $('focus-bar').classList.remove('hidden') }
 function hideFocusBar() { $('focus-bar').classList.add('hidden') }
 $('focus-clear').onclick = () => clearFocus()
-
-function focusService(n) {
-  const f = focusFor(n.service)
-  if (!f) { toast('No playbook tools mapped for ' + (n.service || 'this port')); return }
-  focusTools = new Set(f.tools)
-  currentFocusKey = f.key
-  showFocusBar(`${n.label} · ${f.label}`)
+function setFocus(service, label, port) {
+  const f = focusFor(service)
+  if (!f) return false
+  focusTools = new Set(f.tools); currentFocusKey = f.key
+  showFocusBar(`${port || ''} ${f.label}`.trim())
   renderExamples()
-  renderMap()
-  toast('Playbook aimed at ' + f.label)
+  return true
 }
 function clearFocus() {
   if (!focusTools) return
-  focusTools = null
-  currentFocusKey = null
-  hideFocusBar()
-  renderExamples()
+  focusTools = null; currentFocusKey = null
+  hideFocusBar(); renderExamples()
+  if (mapOpen) renderMap()
+}
+
+// open / close the full-window map
+function openMap() {
+  if (!target.workspace) { toast('Pick or create a box first'); return }
+  mapOpen = true
+  $('map-screen').classList.remove('hidden')
+  $('map-target').textContent = [target.target, target.domain].filter(Boolean).join(' · ') || '(no target set)'
   renderMap()
 }
+function closeMap() { mapOpen = false; $('map-screen').classList.add('hidden') }
+$('btn-map').onclick = () => mapOpen ? closeMap() : openMap()
+$('map-close').onclick = closeMap
+$('map-refresh').onclick = () => renderMap()
 
 // turn a logged command into { tool, rest } for a compact label
 function splitCmd(cmd) {
   const toks = cmd.trim().split(/\s+/)
   let i = 0
-  // skip a leading sudo / VAR=val prefix so the real tool shows
   while (i < toks.length && (toks[i] === 'sudo' || /^[A-Za-z_][A-Za-z0-9_]*=/.test(toks[i]))) i++
   const tool = (toks[i] || cmd).split('/').pop()
-  const rest = toks.slice(i + 1).join(' ')
-  return { tool, rest }
+  return { tool, rest: toks.slice(i + 1).join(' ') }
 }
-
 function mapNodeHtml(n, left, top, w) {
   let title = '', sub = '', full = n.label || ''
   if (n.kind === 'root') { title = n.label; sub = n.domain || 'target'; full = [n.label, n.domain].filter(Boolean).join(' · ') }
   else if (n.kind === 'host') { title = 'host'; sub = 'host-wide / unplaced' }
   else if (n.kind === 'port') { title = n.label; sub = [n.service, n.version].filter(Boolean).join(' · ') || 'open'; full = sub }
-  else { const { tool, rest } = splitCmd(n.cmd); title = tool; sub = rest; full = n.cmd }
-  const focused = (n.kind === 'port' && currentFocusKey && focusFor(n.service) && focusFor(n.service).key === currentFocusKey) ? ' focused' : ''
+  else if (n.kind === 'goal') { title = 'objective'; sub = 'end goals' }
+  else if (n.kind === 'goalitem') { title = (n.done ? '✓ ' : '') + n.label; full = n.label }
+  else if (n.kind === 'find') { title = n.label; sub = n.detail || ''; full = n.label + (n.detail ? '  (' + n.detail + ')' : '') }
+  else { const sc = splitCmd(n.cmd); title = sc.tool; sub = sc.rest; full = n.cmd }
+  const cls = ['map-node', 'map-' + n.kind]
+  if (n.kind === 'port' && currentFocusKey && focusFor(n.service) && focusFor(n.service).key === currentFocusKey) cls.push('focused')
+  if (n.hot) cls.push('hot')
+  if (n.kind === 'goalitem' && n.done) cls.push('done')
+  if (n.id === selectedNodeId) cls.push('selected')
   const count = n.count > 1 ? `<span class="map-count">×${n.count}</span>` : ''
-  return `<div class="map-node map-${n.kind}${focused}" data-nid="${esc(n.id)}" style="left:${left}px;top:${top}px;width:${w}px" title="${esc(full)}">` +
-    `<div class="map-title">${esc(title)}${count}</div>` +
-    (sub ? `<div class="map-sub">${esc(sub)}</div>` : '') + '</div>'
+  return `<div class="${cls.join(' ')}" data-nid="${esc(n.id)}" style="left:${left}px;top:${top}px;width:${w}px" title="${esc(full)}">` +
+    `<div class="map-title">${esc(title)}${count}</div>` + (sub ? `<div class="map-sub">${esc(sub)}</div>` : '') + '</div>'
 }
 
 async function renderMap() {
-  const pane = $('map-pane')
-  if (!target.workspace) { pane.innerHTML = '<div class="empty">Pick or create a box first.</div>'; return }
+  if (!mapOpen) return
+  const scroll = $('map-scroll')
+  const keepL = scroll.scrollLeft, keepT = scroll.scrollTop
+  if (!target.workspace) { scroll.innerHTML = '<div class="empty">Pick or create a box first.</div>'; return }
   const tree = await api.invoke('build-tree')
   if (!tree || !tree.children.length) {
-    pane.innerHTML = '<div class="empty">Nothing to map yet.<br>Set a target and run an nmap scan from the playbook — open ports, and the steps you take, branch out here.</div>'
+    scroll.innerHTML = '<div class="empty big">Nothing to map yet.<br>Set a target and run an nmap scan from the playbook — open ports, the steps you take, and what they find all branch out here.</div>'
     return
   }
-  const COL = 176, ROW = 60, PADX = 14, PADY = 14, NODEW = 150, NODEH = 42
+  const COL = 200, ROW = 44, PADX = 18, PADY = 18, NODEW = 172, NODEH = 36
   let rowCounter = 0, maxDepth = 0
   const place = (node, depth) => {
-    node.depth = depth
-    maxDepth = Math.max(maxDepth, depth)
+    node.depth = depth; maxDepth = Math.max(maxDepth, depth)
     if (node.children && node.children.length) {
       node.children.forEach(c => place(c, depth + 1))
       node.row = (node.children[0].row + node.children[node.children.length - 1].row) / 2
@@ -1260,28 +1273,107 @@ async function renderMap() {
   const xOf = n => PADX + n.depth * COL
   const yOf = n => PADY + n.row * ROW + ROW / 2
 
-  const nodes = [], edges = []
-  const walk = (n, parent) => { nodes.push(n); if (parent) edges.push([parent, n]); (n.children || []).forEach(c => walk(c, n)) }
+  const nodes = [], edges = [], byId = {}
+  const walk = (n, parent) => { nodes.push(n); byId[n.id] = n; if (parent) edges.push([parent, n]); (n.children || []).forEach(c => walk(c, n)) }
   walk(tree, null)
 
   let svg = `<svg class="map-wires" width="${width}" height="${height}">`
   for (const [a, b] of edges) {
     const x1 = xOf(a) + NODEW, y1 = yOf(a), x2 = xOf(b), y2 = yOf(b), mx = (x1 + x2) / 2
-    svg += `<path class="wire wire-${b.kind}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}"/>`
+    svg += `<path class="wire wire-${b.kind}${b.hot ? ' hot' : ''}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}"/>`
   }
   svg += '</svg>'
-
   let html = `<div class="map-canvas" style="width:${width}px;height:${height}px">${svg}`
   for (const n of nodes) html += mapNodeHtml(n, xOf(n), yOf(n) - NODEH / 2, NODEW)
   html += '</div>'
-  pane.innerHTML = html
+  scroll.innerHTML = html
+  scroll.scrollLeft = keepL; scroll.scrollTop = keepT
 
   for (const n of nodes) {
-    const el = pane.querySelector(`[data-nid="${CSS.escape(n.id)}"]`)
-    if (!el) continue
-    if (n.kind === 'port') el.onclick = () => focusService(n)
-    else if (n.kind === 'cmd') el.onclick = () => { sendInsert(n.cmd); term.focus(); toast('Sent again') }
-    else el.onclick = () => clearFocus()   // root / host clears the aim
+    const el = scroll.querySelector(`[data-nid="${CSS.escape(n.id)}"]`)
+    if (el) el.onclick = () => selectNode(n)
+  }
+  // keep the inspector live during auto-refresh
+  if (selectedNodeId && byId[selectedNodeId]) renderInspector(byId[selectedNodeId])
+}
+
+function selectNode(n) {
+  selectedNodeId = n.id
+  for (const el of $('map-scroll').querySelectorAll('.map-node')) el.classList.toggle('selected', el.dataset.nid === n.id)
+  if (n.kind === 'port') { const f = focusFor(n.service); if (f) setFocus(n.service, f.label, n.label) }
+  if (n.kind === 'root' || n.kind === 'host') clearFocus()
+  renderInspector(n)
+}
+
+// ---- inspector: details + what to do next ----
+function insRow(label, value) { return `<div class="ins-row"><span class="ins-k">${esc(label)}</span><span class="ins-v">${esc(value)}</span></div>` }
+function insCmd(cmd, note) {
+  const el = document.createElement('div')
+  el.className = 'ins-cmd'
+  el.innerHTML = `<div class="ins-cmd-line">${prettyCmd(fillVars(cmd, true))}</div>` + (note ? `<div class="ins-cmd-note">${esc(note)}</div>` : '')
+  el.title = 'Send to the terminal'
+  el.onclick = async () => { await insertToTerm(fillVars(cmd)); el.classList.add('sent'); setTimeout(() => el.classList.remove('sent'), 700); toast('Sent — close the map to run it'); renderMap() }
+  return el
+}
+function renderInspector(n) {
+  const box = $('map-inspector')
+  box.innerHTML = ''
+  const head = (t, s) => { const h = document.createElement('div'); h.className = 'ins-head'; h.innerHTML = `<div class="ins-title">${esc(t)}</div>` + (s ? `<div class="ins-sub">${esc(s)}</div>` : ''); box.appendChild(h) }
+  const add = (html) => { const d = document.createElement('div'); d.innerHTML = html; box.appendChild(d) }
+
+  if (n.kind === 'root') {
+    head(n.label, n.domain || 'target')
+    const ports = (n.children || []).filter(c => c.kind === 'port')
+    add(insRow('open ports', String(ports.length)) + (ports.length ? insRow('ports', ports.map(p => p.label.split('/')[0]).join(', ')) : ''))
+    add('<div class="ins-tip">Click a port to aim the playbook at it. Each step you run branches off it, and what it finds branches off the step.</div>')
+    return
+  }
+  if (n.kind === 'host') { head('host', 'host-wide / unplaced steps'); add('<div class="ins-tip">Whole-host scans (like plain nmap) and anything not tied to one port live here.</div>'); return }
+  if (n.kind === 'goal') { head('objective', 'end goals'); const done = (n.children || []).filter(c => c.done).length; add(insRow('progress', `${done}/${(n.children || []).length} done`)); add('<div class="ins-tip">These come from this box’s checklist — tick them off in the CHECK tab.</div>'); return }
+  if (n.kind === 'goalitem') { head(n.label, n.done ? 'done ✓' : 'not yet'); add('<div class="ins-tip">Update goals from the CHECK tab.</div>'); return }
+
+  if (n.kind === 'port') {
+    const f = focusFor(n.service)
+    head(n.label, [n.service, n.version].filter(Boolean).join(' · ') || 'open')
+    if (f) {
+      const cmds = allExamples.filter(x => f.tools.includes(x.tool))
+      add(`<div class="ins-label">Next steps against ${esc(f.label)} <span class="dim">(${cmds.length})</span></div>`)
+      if (!cmds.length) add('<div class="ins-tip">No playbook commands for this service.</div>')
+      for (const ex of cmds.slice(0, 30)) box.appendChild(insCmd(ex.command, ex.name))
+    } else {
+      add(`<div class="ins-tip">No playbook steps mapped for <b>${esc(n.service || 'this service')}</b>. Use the playbook or terminal directly.</div>`)
+    }
+    return
+  }
+  if (n.kind === 'cmd') {
+    const sc = splitCmd(n.cmd)
+    head(sc.tool, n.count > 1 ? `run ${n.count}×` : 'one run')
+    add(`<div class="ins-cmdfull">${prettyCmd(fillVars(n.cmd, true))}</div>`)
+    const finds = (n.children || []).filter(c => !c.more)
+    add(insRow('found', finds.length ? String(finds.length) + (n.children.some(c => c.more) ? '+' : '') : 'nothing parsed'))
+    const run = document.createElement('button'); run.className = 'mini'; run.textContent = 'Run again'
+    run.onclick = () => { sendInsert(n.cmd); toast('Sent again'); }
+    box.appendChild(run)
+    const copy = document.createElement('button'); copy.className = 'mini ghost'; copy.textContent = 'Copy'
+    copy.onclick = async () => { const ok = await api.invoke('copy-text', n.cmd); toast(ok ? 'Copied' : 'Copy failed') }
+    box.appendChild(copy)
+    return
+  }
+  if (n.kind === 'find') {
+    head(n.label, n.detail || '')
+    const isPath = n.label.startsWith('/')
+    const cp = document.createElement('button'); cp.className = 'mini ghost'; cp.textContent = 'Copy'
+    cp.onclick = async () => { const ok = await api.invoke('copy-text', n.label); toast(ok ? 'Copied' : 'Copy failed') }
+    box.appendChild(cp)
+    if (isPath && target.target) {
+      const base = `http://${target.target}${n.label.replace(/\/+$/, '')}`
+      add('<div class="ins-label">Dig deeper</div>')
+      box.appendChild(insCmd(`curl -i ${base}`, 'fetch it'))
+      box.appendChild(insCmd(`ffuf -u ${base}/FUZZ -w {WORDLIST} -ac -o {OUT}/ffuf/deep.json -of json`, 'content-bust under here'))
+    } else {
+      add('<div class="ins-tip">A detail pulled from this step’s output.</div>')
+    }
+    return
   }
 }
 
@@ -1435,7 +1527,10 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault(); createTerminal(true)
   } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'w') {
     e.preventDefault(); if (terms.size > 1) closeTerm(activeTermId)
+  } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'm') {
+    e.preventDefault(); mapOpen ? closeMap() : openMap()
   } else if (e.key === 'Escape') {
+    if (mapOpen) { closeMap(); return }
     for (const m of document.querySelectorAll('.modal')) m.classList.add('hidden')
     setupDropdown.classList.add('hidden')
   }

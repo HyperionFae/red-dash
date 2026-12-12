@@ -44,6 +44,7 @@
       <button id="btn-delete-workspace" class="seg-btn danger" title="Delete this box">DEL</button>
     </div>
 
+    <button id="btn-map" class="icon-btn map-open-btn" title="Attack map — the whole box as a tree (Ctrl+Shift+M)">◈ MAP</button>
     <button id="btn-report" class="icon-btn" title="Export a report for this box">⎙</button>
     <button id="btn-toolbox" class="icon-btn" title="Toolbox — reverse shells &amp; hash ID">⚒</button>
     <button id="btn-reload" class="icon-btn" title="Reload the app (restarts the shell)">⟳</button>
@@ -91,7 +92,6 @@
       <div class="panel-head tabs-head">
         <span class="tabs">
           <button id="tab-output" class="tab active">OUTPUT</button>
-          <button id="tab-map" class="tab">MAP</button>
           <button id="tab-notes" class="tab">NOTES</button>
           <button id="tab-loot" class="tab">LOOT</button>
           <button id="tab-creds" class="tab">CREDS<span id="cred-count" class="tab-count hidden"></span></button>
@@ -112,8 +112,6 @@
         </div>
         <div id="output-view"><div class="empty">Pick a file above to read it.</div></div>
       </div>
-
-      <div id="map-pane" class="hidden"></div>
 
       <textarea id="notes-view" class="hidden note-editor" spellcheck="false" placeholder="Notes for this box…  (autosaves · Ctrl+S)"></textarea>
       <textarea id="loot-view" class="hidden note-editor" spellcheck="false" placeholder="Creds, hashes, flags…  (autosaves · Ctrl+S)"></textarea>
@@ -311,6 +309,27 @@
         <button id="report-copy" class="mini ghost">Copy Markdown</button>
       </div>
       <div id="report-result" class="report-result hidden"></div>
+    </div>
+  </div>
+
+  <!-- Attack map: full-window view -->
+  <div id="map-screen" class="hidden">
+    <header id="map-top">
+      <span class="map-brand">◈ ATTACK MAP</span>
+      <span id="map-target" class="map-target"></span>
+      <span class="spacer"></span>
+      <span class="map-legend">
+        <span class="lg lg-port">port</span>
+        <span class="lg lg-cmd">step</span>
+        <span class="lg lg-find">finding</span>
+        <span class="lg lg-goal">goal</span>
+      </span>
+      <button id="map-refresh" class="mini ghost" title="Rebuild from the latest scans">⟳ Refresh</button>
+      <button id="map-close" class="icon-btn" title="Close (Esc / M)">✕</button>
+    </header>
+    <div id="map-body">
+      <div id="map-scroll"><div class="empty">Loading…</div></div>
+      <aside id="map-inspector"><div class="empty">Click a node to see details and what to do next.</div></aside>
     </div>
   </div>
 

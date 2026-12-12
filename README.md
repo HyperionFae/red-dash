@@ -35,7 +35,7 @@ Stop digging through folders, re-running scans just to look at the results again
 **See**
 - 📊 **Parsed output**: nmap, ffuf, gobuster, feroxbuster, nikto, wpscan and whatweb results become clean tables, live while the scan runs
 - 🔌 **Auto ports**: open ports from your nmap scans fill `{PORTS}` for the next scan automatically
-- 🌳 **Map**: a tree of the box — target → each open port → the steps you ran against it, built from your scans and command log. Click a port to aim the playbook at it; click a step to run it again
+- 🌳 **Attack Map** (full-window): the whole box as a tree — target → open ports → the steps you ran → what each step found (paths, tech, vulns, shares), with your goals lit up as you tick them off. Click any node to inspect it and fire off the next step
 - 🔑 **Creds tab**: save users, passwords and NT hashes; click one and every login command fills itself in (pass-the-hash too). Passwords stay masked on screen
 
 **Keep track**

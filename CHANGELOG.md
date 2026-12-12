@@ -3,10 +3,12 @@
 ## Unreleased
 
 ### Added
-- **Map tab** — a branching picture of the box: your target at the root, one node per open port (service + version), and every command you ran branching off the port it acts on. It's all derived from the box's nmap scans and command log, so it fills in by itself as you work — nothing extra to maintain.
-  - Each logged command is placed under its port automatically: an explicit `:PORT` in a URL wins; otherwise the tool points at a service (`smbclient` → SMB, `wpscan` → http, `ldapsearch` → LDAP, …). Host-wide scans like plain nmap, and anything that can't be placed, sit under a **host** node.
-  - **Click a port** to aim the playbook at it — the command list filters to that service's tools (web, SMB, LDAP/AD, WinRM, SSH, …) and a focus bar appears; click the root/host or **clear** to show everything again.
-  - **Click a step** to drop it into the terminal and run it again.
+- **Attack Map** — a full-window view (◈ MAP in the top bar, or Ctrl+Shift+M) that draws the whole box as a tree so you can see where you are and where to go next. It's all derived from the box's nmap scans, its command log and the files those commands wrote, so it fills in by itself as you work — nothing extra to maintain.
+  - **Target → ports → steps → findings.** The target is the root; each open port (service + version) branches off it; every command you ran branches off the port it acts on; and what each command *found* branches off the command.
+  - **Findings are parsed from each step's output:** ffuf / gobuster / feroxbuster discovered paths (interesting ones — admin, upload, `.git`, … — float to the top and glow), whatweb technologies, wpscan and nikto findings, nmap `--script vuln` hits, and SMB shares. 
+  - **Objective lane** — your box's goals (user flag, foothold, privesc, root/admin) sit off the root and light up green as you tick them off in the CHECK tab.
+  - **Click any node to inspect it and act:** a port lists the next steps for that service (click one to send it to the terminal) and aims the playbook at it; a step shows its full command with *run again*; a finding offers *copy* and a prefilled deeper scan (curl / ffuf under that path).
+  - Each logged command finds its port automatically: an explicit `:PORT` in a URL wins; otherwise the tool points at a service (`smbclient` → SMB, `wpscan` → http, `ldapsearch` → LDAP, …). Whole-host scans like plain nmap, and anything that can't be placed, sit under a **host** node.
 
 ## 0.4.1
 
