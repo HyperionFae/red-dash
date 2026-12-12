@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Map tab** — a branching picture of the box: your target at the root, one node per open port (service + version), and every command you ran branching off the port it acts on. It's all derived from the box's nmap scans and command log, so it fills in by itself as you work — nothing extra to maintain.
+  - Each logged command is placed under its port automatically: an explicit `:PORT` in a URL wins; otherwise the tool points at a service (`smbclient` → SMB, `wpscan` → http, `ldapsearch` → LDAP, …). Host-wide scans like plain nmap, and anything that can't be placed, sit under a **host** node.
+  - **Click a port** to aim the playbook at it — the command list filters to that service's tools (web, SMB, LDAP/AD, WinRM, SSH, …) and a focus bar appears; click the root/host or **clear** to show everything again.
+  - **Click a step** to drop it into the terminal and run it again.
+
 ## 0.4.1
 
 ### Fixed

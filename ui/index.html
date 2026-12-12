@@ -64,6 +64,11 @@
         <input id="ex-filter" placeholder="filter commands" spellcheck="false">
         <kbd>Ctrl⇧K</kbd>
       </div>
+      <div id="focus-bar" class="hidden">
+        <span class="focus-icon">◉</span>
+        <span id="focus-text"></span>
+        <button id="focus-clear" class="mini ghost" title="Show all commands again">clear</button>
+      </div>
       <div id="examples"></div>
     </aside>
     <div class="resizer" data-side="left"></div>
@@ -86,6 +91,7 @@
       <div class="panel-head tabs-head">
         <span class="tabs">
           <button id="tab-output" class="tab active">OUTPUT</button>
+          <button id="tab-map" class="tab">MAP</button>
           <button id="tab-notes" class="tab">NOTES</button>
           <button id="tab-loot" class="tab">LOOT</button>
           <button id="tab-creds" class="tab">CREDS<span id="cred-count" class="tab-count hidden"></span></button>
@@ -106,6 +112,8 @@
         </div>
         <div id="output-view"><div class="empty">Pick a file above to read it.</div></div>
       </div>
+
+      <div id="map-pane" class="hidden"></div>
 
       <textarea id="notes-view" class="hidden note-editor" spellcheck="false" placeholder="Notes for this box…  (autosaves · Ctrl+S)"></textarea>
       <textarea id="loot-view" class="hidden note-editor" spellcheck="false" placeholder="Creds, hashes, flags…  (autosaves · Ctrl+S)"></textarea>

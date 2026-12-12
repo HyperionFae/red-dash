@@ -749,3 +749,51 @@ body.fx-off #topbar, body.fx-off .panel, body.fx-off #statusbar, body.fx-off #to
   box-shadow: none; letter-spacing: 0;
 }
 #term-header #term-add:hover { color: var(--text); border-color: var(--faint); filter: none; background: transparent; }
+
+/* =====================================================================
+   MAP (attack tree) + playbook focus bar
+   ===================================================================== */
+#focus-bar {
+  display: flex; align-items: center; gap: 7px;
+  margin: 0 8px 6px; padding: 6px 9px;
+  border: 1px solid var(--cyan); border-radius: 6px;
+  background: rgba(90, 209, 230, .08);
+  font-size: 11.5px; color: var(--cyan);
+}
+#focus-bar .focus-icon { font-size: 12px; }
+#focus-bar #focus-text { flex: 1; font-weight: 600; letter-spacing: .3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+#map-pane { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
+.map-canvas { position: relative; }
+.map-wires { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.wire { fill: none; stroke: var(--line2, #2b2b3a); stroke-width: 1.5; }
+.wire-port { stroke: var(--cyan); opacity: .55; }
+.wire-cmd  { stroke: var(--red); opacity: .4; }
+.wire-host { stroke: var(--faint); opacity: .5; }
+
+.map-node {
+  position: absolute; box-sizing: border-box;
+  padding: 5px 9px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--raised);
+  cursor: pointer; overflow: hidden; z-index: 1;
+  transition: border-color .12s, box-shadow .12s, transform .12s;
+}
+.map-node:hover { transform: translateX(2px); }
+.map-title { font-size: 12px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.map-sub { font-size: 10px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.map-count { color: var(--faint); font-weight: 400; margin-left: 5px; font-size: 10px; }
+
+.map-root { border-color: var(--violet); border-left: 3px solid var(--violet); }
+.map-root .map-title { color: var(--violet); }
+.map-port { border-color: var(--cyan); border-left: 3px solid var(--cyan); }
+.map-port .map-title { color: var(--cyan); }
+.map-port:hover { border-color: var(--cyan); }
+.map-port.focused { background: rgba(90, 209, 230, .14); box-shadow: 0 0 0 1px var(--cyan); }
+.map-host { border-color: var(--faint); border-left: 3px solid var(--faint); }
+.map-host .map-title { color: var(--dim); }
+.map-cmd { border-left: 3px solid var(--red); }
+.map-cmd .map-title { color: var(--red); font-weight: 600; }
+.map-cmd:hover { border-color: var(--red); }
+
+body:not(.fx-off) .map-port.focused { box-shadow: 0 0 0 1px var(--cyan), 0 0 12px rgba(90, 209, 230, .35); }
+body:not(.fx-off) .map-root { box-shadow: 0 0 10px rgba(179, 146, 240, .2); }

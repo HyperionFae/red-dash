@@ -301,6 +301,7 @@ function updateDeleteBtn() {
 }
 async function switchWorkspace(name) {
   await flushNote()
+  focusTools = null; currentFocusKey = null; hideFocusBar()
   const res = await api.invoke('set-workspace', name)
   currentOutDir = res.outputDir
   target.workspace = res.workspace
@@ -544,6 +545,7 @@ function renderExamples() {
   const groups = {}
   let shown = 0
   for (const ex of allExamples) {
+    if (focusTools && !focusTools.has(ex.tool)) continue
     if (q && ![ex.tool, ex.name, ex.command, ex.note].join(' ').toLowerCase().includes(q)) continue
     ;(groups[ex.tool] = groups[ex.tool] || []).push(ex)
     shown++
@@ -723,7 +725,7 @@ function clearOutputView() {
 let outputRefreshTimer
 api.on('output-changed', () => {
   clearTimeout(outputRefreshTimer)
-  outputRefreshTimer = setTimeout(() => { refreshOutput(); autoPorts() }, 250)
+  outputRefreshTimer = setTimeout(() => { refreshOutput(); autoPorts(); if (activeTab === 'map') renderMap() }, 250)
 })
 $('btn-refresh-output').onclick = refreshOutput
 // keep the "2m ago" labels honest
@@ -827,7 +829,7 @@ function renderWhatweb(txt) {
 
 // ---------- NOTES / LOOT TABS ----------
 let activeTab = 'output'
-const tabButtons = { output: $('tab-output'), notes: $('tab-notes'), loot: $('tab-loot'), creds: $('tab-creds'), checklist: $('tab-checklist'), log: $('tab-log') }
+const tabButtons = { output: $('tab-output'), map: $('tab-map'), notes: $('tab-notes'), loot: $('tab-loot'), creds: $('tab-creds'), checklist: $('tab-checklist'), log: $('tab-log') }
 const notesView = $('notes-view')
 const lootView = $('loot-view')
 const savedMsg = $('note-saved-msg')
@@ -869,6 +871,7 @@ async function switchTab(tab) {
   activeTab = tab
   for (const [k, btn] of Object.entries(tabButtons)) btn.classList.toggle('active', k === tab)
   $('output-pane').classList.toggle('hidden', tab !== 'output')
+  $('map-pane').classList.toggle('hidden', tab !== 'map')
   notesView.classList.toggle('hidden', tab !== 'notes')
   lootView.classList.toggle('hidden', tab !== 'loot')
   $('creds-pane').classList.toggle('hidden', tab !== 'creds')
@@ -879,6 +882,7 @@ async function switchTab(tab) {
   if (tab === 'creds') { renderCreds(); if (target.workspace) $('cred-user').focus() }
   if (tab === 'checklist') { renderChecklist(); if (target.workspace) $('check-input').focus() }
   if (tab === 'log') renderLog()
+  if (tab === 'map') renderMap()
 }
 for (const tab of Object.keys(tabButtons)) tabButtons[tab].onclick = () => switchTab(tab)
 window.addEventListener('beforeunload', () => { if (noteDirty) flushNote() })
@@ -1157,6 +1161,129 @@ $('report-md').onclick = () => saveReport('md')
 $('report-pdf').onclick = () => saveReport('pdf')
 $('report-html').onclick = () => saveReport('html')
 $('report-copy').onclick = async () => { const ok = await api.invoke('copy-text', reportMd); toast(ok ? 'Markdown copied' : 'Copy failed') }
+
+// ---------- MAP (attack tree) ----------
+// A branching picture of the box: target -> open ports -> the steps you ran
+// against each. The whole thing is derived in the main process from this box's
+// nmap scans and command log, so it fills in by itself. Click a port to aim the
+// playbook at it; click a step to run it again.
+let focusTools = null        // Set of playbook tool-groups to show, or null for all
+let currentFocusKey = null   // which service the playbook is aimed at (for highlighting)
+
+// service name (from nmap) -> which playbook groups matter, and a short label
+const SERVICE_FOCUS = [
+  { key: 'web',      match: /http|ssl\/http|http-proxy|http-alt/i, label: 'web',       tools: ['curl', 'gobuster', 'ffuf', 'feroxbuster', 'nikto', 'whatweb', 'wpscan', 'sqlmap', 'git'] },
+  { key: 'smb',      match: /microsoft-ds|netbios|samba|\bsmb\b/i,  label: 'SMB',       tools: ['smb', 'netexec', 'rpc', 'impacket'] },
+  { key: 'winrm',    match: /winrm|wsman/i,                         label: 'WinRM',     tools: ['evil-winrm', 'netexec'] },
+  { key: 'ldap',     match: /ldap/i,                                label: 'LDAP / AD', tools: ['ldap', 'bloodhound', 'impacket', 'kerbrute'] },
+  { key: 'kerberos', match: /kerberos/i,                            label: 'Kerberos',  tools: ['impacket', 'kerbrute'] },
+  { key: 'ssh',      match: /ssh/i,                                 label: 'SSH',       tools: ['ssh', 'hydra'] },
+  { key: 'ftp',      match: /ftp/i,                                 label: 'FTP',       tools: ['ftp'] },
+  { key: 'snmp',     match: /snmp/i,                                label: 'SNMP',      tools: ['snmp'] },
+  { key: 'dns',      match: /domain|\bdns\b/i,                      label: 'DNS',       tools: ['dns'] },
+  { key: 'nfs',      match: /nfs|rpcbind|mountd/i,                  label: 'NFS',       tools: ['nfs'] }
+]
+function focusFor(service) { return SERVICE_FOCUS.find(f => f.match.test(service || '')) || null }
+
+function showFocusBar(text) {
+  $('focus-text').textContent = text
+  $('focus-bar').classList.remove('hidden')
+}
+function hideFocusBar() { $('focus-bar').classList.add('hidden') }
+$('focus-clear').onclick = () => clearFocus()
+
+function focusService(n) {
+  const f = focusFor(n.service)
+  if (!f) { toast('No playbook tools mapped for ' + (n.service || 'this port')); return }
+  focusTools = new Set(f.tools)
+  currentFocusKey = f.key
+  showFocusBar(`${n.label} · ${f.label}`)
+  renderExamples()
+  renderMap()
+  toast('Playbook aimed at ' + f.label)
+}
+function clearFocus() {
+  if (!focusTools) return
+  focusTools = null
+  currentFocusKey = null
+  hideFocusBar()
+  renderExamples()
+  renderMap()
+}
+
+// turn a logged command into { tool, rest } for a compact label
+function splitCmd(cmd) {
+  const toks = cmd.trim().split(/\s+/)
+  let i = 0
+  // skip a leading sudo / VAR=val prefix so the real tool shows
+  while (i < toks.length && (toks[i] === 'sudo' || /^[A-Za-z_][A-Za-z0-9_]*=/.test(toks[i]))) i++
+  const tool = (toks[i] || cmd).split('/').pop()
+  const rest = toks.slice(i + 1).join(' ')
+  return { tool, rest }
+}
+
+function mapNodeHtml(n, left, top, w) {
+  let title = '', sub = '', full = n.label || ''
+  if (n.kind === 'root') { title = n.label; sub = n.domain || 'target'; full = [n.label, n.domain].filter(Boolean).join(' · ') }
+  else if (n.kind === 'host') { title = 'host'; sub = 'host-wide / unplaced' }
+  else if (n.kind === 'port') { title = n.label; sub = [n.service, n.version].filter(Boolean).join(' · ') || 'open'; full = sub }
+  else { const { tool, rest } = splitCmd(n.cmd); title = tool; sub = rest; full = n.cmd }
+  const focused = (n.kind === 'port' && currentFocusKey && focusFor(n.service) && focusFor(n.service).key === currentFocusKey) ? ' focused' : ''
+  const count = n.count > 1 ? `<span class="map-count">×${n.count}</span>` : ''
+  return `<div class="map-node map-${n.kind}${focused}" data-nid="${esc(n.id)}" style="left:${left}px;top:${top}px;width:${w}px" title="${esc(full)}">` +
+    `<div class="map-title">${esc(title)}${count}</div>` +
+    (sub ? `<div class="map-sub">${esc(sub)}</div>` : '') + '</div>'
+}
+
+async function renderMap() {
+  const pane = $('map-pane')
+  if (!target.workspace) { pane.innerHTML = '<div class="empty">Pick or create a box first.</div>'; return }
+  const tree = await api.invoke('build-tree')
+  if (!tree || !tree.children.length) {
+    pane.innerHTML = '<div class="empty">Nothing to map yet.<br>Set a target and run an nmap scan from the playbook — open ports, and the steps you take, branch out here.</div>'
+    return
+  }
+  const COL = 176, ROW = 60, PADX = 14, PADY = 14, NODEW = 150, NODEH = 42
+  let rowCounter = 0, maxDepth = 0
+  const place = (node, depth) => {
+    node.depth = depth
+    maxDepth = Math.max(maxDepth, depth)
+    if (node.children && node.children.length) {
+      node.children.forEach(c => place(c, depth + 1))
+      node.row = (node.children[0].row + node.children[node.children.length - 1].row) / 2
+    } else node.row = rowCounter++
+  }
+  place(tree, 0)
+  const rows = Math.max(rowCounter, 1)
+  const width = PADX * 2 + maxDepth * COL + NODEW
+  const height = PADY * 2 + rows * ROW
+  const xOf = n => PADX + n.depth * COL
+  const yOf = n => PADY + n.row * ROW + ROW / 2
+
+  const nodes = [], edges = []
+  const walk = (n, parent) => { nodes.push(n); if (parent) edges.push([parent, n]); (n.children || []).forEach(c => walk(c, n)) }
+  walk(tree, null)
+
+  let svg = `<svg class="map-wires" width="${width}" height="${height}">`
+  for (const [a, b] of edges) {
+    const x1 = xOf(a) + NODEW, y1 = yOf(a), x2 = xOf(b), y2 = yOf(b), mx = (x1 + x2) / 2
+    svg += `<path class="wire wire-${b.kind}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}"/>`
+  }
+  svg += '</svg>'
+
+  let html = `<div class="map-canvas" style="width:${width}px;height:${height}px">${svg}`
+  for (const n of nodes) html += mapNodeHtml(n, xOf(n), yOf(n) - NODEH / 2, NODEW)
+  html += '</div>'
+  pane.innerHTML = html
+
+  for (const n of nodes) {
+    const el = pane.querySelector(`[data-nid="${CSS.escape(n.id)}"]`)
+    if (!el) continue
+    if (n.kind === 'port') el.onclick = () => focusService(n)
+    else if (n.kind === 'cmd') el.onclick = () => { sendInsert(n.cmd); term.focus(); toast('Sent again') }
+    else el.onclick = () => clearFocus()   // root / host clears the aim
+  }
+}
 
 // ---------- FX (glow / scanlines / motion) ----------
 function applyFx(on) {
