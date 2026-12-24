@@ -14,7 +14,7 @@ const INVOKE = [
   'build-report', 'export-report', 'build-tree',
   'list-output', 'read-output',
   'check-env', 'check-vpn', 'dismiss-tool', 'undismiss-tools',
-  'copy-text', 'app-info'
+  'copy-text', 'paste-text', 'app-info'
 ]
 const SEND = ['term-open', 'term-close', 'term-reset', 'term-active', 'term-in', 'term-insert', 'term-resize']
 const LISTEN = ['term-out', 'term-exit', 'output-changed']

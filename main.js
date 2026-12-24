@@ -3,7 +3,7 @@ const pty = require('node-pty')
 const fs = require('fs')
 const path = require('path')
 const os = require('os')
-const { execSync, spawn } = require('child_process')
+const { execSync, execFileSync, spawn } = require('child_process')
 
 // ---- clean environment ----
 // The AppImage launcher adds its own variables to the environment. Every
@@ -89,9 +89,12 @@ let activeShellId = null    // the tab the box-switch `cd` is typed into
 function spawnShell(id, size) {
   const shell = process.env.SHELL || 'bash'
   const p = pty.spawn(shell, [], {
-    name: 'xterm-color',
+    // xterm.js is a full xterm-256color terminal. The old 'xterm-color' name
+    // (8 colours, missing cursor commands) made zsh misjudge where the cursor
+    // was, so pasted text drew offset from the prompt.
+    name: 'xterm-256color',
     cwd: workspaceDir() || process.env.HOME || os.homedir(),
-    env: process.env,
+    env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
     // spawn at the terminal's real on-screen size (not a guessed default) so
     // the shell draws its first prompt at the right width — spawning smaller
     // then resizing a moment later makes zsh redraw the prompt line on top
@@ -157,6 +160,21 @@ ipcMain.handle('set-target', (ev, t) => {
 // ---- workspaces ----
 function workspaceDir() { return state.workspace ? path.join(WORKSPACES, state.workspace) : '' }
 function outputDir() { const d = workspaceDir(); return d ? path.join(d, 'output') : '' }
+// Where notes, loot, creds, checklist and the command log live. With a box
+// picked that's the box's folder; with no box (lessons, practice, Academy
+// modules) it's a shared scratch folder, so the app stays fully usable
+// without ever having to make a box.
+const SCRATCH = path.join(DATA, 'scratch')
+function dataDir() {
+  const d = workspaceDir()
+  if (d) return d
+  try {
+    fs.mkdirSync(SCRATCH, { recursive: true })
+    if (!fs.existsSync(path.join(SCRATCH, 'notes.md'))) fs.writeFileSync(path.join(SCRATCH, 'notes.md'), '# Scratch notes\n')
+    if (!fs.existsSync(path.join(SCRATCH, 'loot.md'))) fs.writeFileSync(path.join(SCRATCH, 'loot.md'), '# Scratch loot\n')
+  } catch {}
+  return SCRATCH
+}
 
 ipcMain.handle('list-workspaces', () => {
   try {
@@ -219,8 +237,7 @@ ipcMain.handle('delete-workspace', (ev, name) => {
 
 // ---- notes / loot ----
 function noteFile(type) {
-  const dir = workspaceDir()
-  if (!dir) return ''
+  const dir = dataDir()
   return path.join(dir, type === 'loot' ? 'loot.md' : 'notes.md')
 }
 ipcMain.handle('read-note', (ev, type) => {
@@ -255,7 +272,7 @@ const DEFAULT_CHECKLIST = [
   'Root / Administrator flag',
   'Loot creds + write it up'
 ].map(text => ({ text, done: false }))
-function boxFile() { const d = workspaceDir(); return d ? path.join(d, 'box.json') : '' }
+function boxFile() { return path.join(dataDir(), 'box.json') }
 // keep only real ports / ranges ("22", "1-1000"); anything else is dropped
 function cleanPorts(s) {
   return (String(s || '').match(/\d+(?:-\d+)?/g) || []).join(',')
@@ -316,7 +333,7 @@ ipcMain.handle('get-ports', () => nmapPorts())
 // sends). It's intentionally not a shell-history scraper — it logs what the
 // app sent, which is reliable and is what the report is built from.
 const MAX_LOG = 2000
-function logFile() { const d = workspaceDir(); return d ? path.join(d, 'commands.json') : '' }
+function logFile() { return path.join(dataDir(), 'commands.json') }
 ipcMain.handle('append-log', (ev, cmd) => {
   const f = logFile()
   cmd = String(cmd || '').trim()
@@ -907,6 +924,18 @@ function copyToClipboard(text) {
   })
 }
 ipcMain.handle('copy-text', (ev, text) => copyToClipboard(text))
+// read the clipboard the same way (wl-paste / xclip), for right-click paste
+function readClipboard() {
+  const isWayland = process.env.XDG_SESSION_TYPE === 'wayland' || !!process.env.WAYLAND_DISPLAY
+  const candidates = isWayland
+    ? [['wl-paste', ['--no-newline']]]
+    : [['xclip', ['-selection', 'clipboard', '-o']], ['xsel', ['--clipboard', '--output']]]
+  for (const [cmd, args] of candidates) {
+    try { return execFileSync(cmd, args, { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }) } catch {}
+  }
+  return ''
+}
+ipcMain.handle('paste-text', () => readClipboard())
 
 // ---- vpn (HTB/THM use OpenVPN or WireGuard — tun*/tap*/wg* interfaces) ----
 const VPN_IFACE_RE = /^(tun|tap|wg|ppp)\d*$/

@@ -62,9 +62,14 @@ function printBannerTo(t) {
 function makeKeyHandler(t) {
   return (e) => {
     if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'k') return false
+    // Ctrl+V / Ctrl+Shift+V = paste. Don't let the key itself reach the shell:
+    // a stray ^V is zsh's "insert next key literally", which mangled the paste
+    // (garbage at the start, text offset, Enter not running it). The browser's
+    // own paste event still fires and xterm pastes it properly.
+    if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'v') return false
     if (e.type !== 'keydown' || !e.ctrlKey || e.key.toLowerCase() !== 'c') return true
     if (!t.hasSelection()) return true
-    api.invoke('copy-text', t.getSelection())
+    api.invoke('copy-text', t.getSelection()).then(ok => toast(ok ? 'Copied' : 'Copy failed'))
     return false
   }
 }
@@ -82,6 +87,18 @@ function createTerminal(activate = true) {
   t.open(el)
   t.onData(d => api.send('term-in', { id, data: d }))
   t.attachCustomKeyEventHandler(makeKeyHandler(t))
+  // right-click copies the selection too (same as Ctrl+C / Ctrl+Shift+C)
+  // right-click: copy the selection if there is one, otherwise paste
+  el.addEventListener('contextmenu', async (e) => {
+    e.preventDefault()
+    if (t.hasSelection()) {
+      const ok = await api.invoke('copy-text', t.getSelection())
+      toast(ok ? 'Copied' : 'Copy failed')
+    } else {
+      const text = await api.invoke('paste-text')
+      if (text) { t.paste(text); t.focus() }
+    }
+  })
   terms.set(id, { term: t, fit: f, el, n: nextTermId - 1 })
   printBannerTo(t)
   if (activate) activateTerm(id)
@@ -175,6 +192,9 @@ if (termAddBtn) termAddBtn.onclick = () => { createTerminal(true) }
 
 window.addEventListener('resize', fitActive)
 setTimeout(fitActive, 300)
+// re-measure once the font has loaded — measuring with the fallback font gave
+// the shell the wrong width, so long or pasted lines wrapped in the wrong place
+if (document.fonts) document.fonts.ready.then(fitActive)
 // panel size changes (resizers, popups) don't fire window.resize
 new ResizeObserver(fitActive).observe($('terminal'))
 
@@ -841,11 +861,12 @@ let noteDirty = false
 async function loadNote(type) {
   const el = type === 'notes' ? notesView : lootView
   el.value = await api.invoke('read-note', type)
-  el.disabled = !target.workspace
-  if (!target.workspace) el.value = ''
-  el.placeholder = target.workspace
-    ? (type === 'notes' ? 'Notes for this box…  (autosaves · Ctrl+S)' : 'Creds, hashes, flags…  (autosaves · Ctrl+S)')
-    : 'Pick or create a box first.'
+  el.disabled = false
+  // no box picked = scratch notes (lessons, practice) — still saved
+  const where = target.workspace ? 'this box' : 'scratch — no box picked'
+  el.placeholder = type === 'notes'
+    ? `Notes for ${where}…  (autosaves · Ctrl+S)`
+    : `Creds, hashes, flags (${where})…  (autosaves · Ctrl+S)`
 }
 // saves whatever's pending NOW — called before anything that changes which
 // box the main process writes to, so text never lands in the wrong box
@@ -880,8 +901,8 @@ async function switchTab(tab) {
   $('log-pane').classList.toggle('hidden', tab !== 'log')
   $('btn-refresh-output').classList.toggle('hidden', tab !== 'output')
   if (tab === 'notes' || tab === 'loot') { await loadNote(tab); (tab === 'notes' ? notesView : lootView).focus() }
-  if (tab === 'creds') { renderCreds(); if (target.workspace) $('cred-user').focus() }
-  if (tab === 'checklist') { renderChecklist(); if (target.workspace) $('check-input').focus() }
+  if (tab === 'creds') { renderCreds(); $('cred-user').focus() }
+  if (tab === 'checklist') { renderChecklist(); $('check-input').focus() }
   if (tab === 'log') renderLog()
 }
 for (const tab of Object.keys(tabButtons)) tabButtons[tab].onclick = () => switchTab(tab)
@@ -889,13 +910,13 @@ window.addEventListener('beforeunload', () => { if (noteDirty) flushNote() })
 
 // ---------- BOX DATA (ports + creds) ----------
 async function loadBox() {
-  box = target.workspace ? await api.invoke('read-box') : EMPTY_BOX()
+  box = await api.invoke('read-box')   // no box = scratch data
   renderPorts(); renderCreds(); renderChecklist(); updateTargetDisplay(); updateLogBadge()
   if (activeTab === 'log') renderLog()
   await autoPorts(true)
 }
 function saveBox() {
-  if (target.workspace) api.invoke('write-box', box)
+  api.invoke('write-box', box)
 }
 
 // ---------- PORTS (auto from nmap, or typed by hand) ----------
@@ -957,14 +978,10 @@ $('btn-ports-auto').onclick = async () => {
 const credInputs = ['cred-user', 'cred-pass', 'cred-hash', 'cred-note'].map($)
 function renderCreds() {
   const list = $('cred-list')
-  const on = !!target.workspace
-  credInputs.forEach(i => { i.disabled = !on })
-  $('cred-add').disabled = !on
   const count = $('cred-count')
   count.textContent = box.creds.length
   count.classList.toggle('hidden', !box.creds.length)
   list.innerHTML = ''
-  if (!on) { list.innerHTML = '<div class="empty">Pick or create a box first.</div>'; return }
   if (!box.creds.length) {
     list.innerHTML = '<div class="empty">No creds yet.<br>Add a user + password or hash above.</div>'
     return
@@ -1035,10 +1052,6 @@ credInputs.forEach(i => i.addEventListener('keydown', (e) => { if (e.key === 'En
 const checkInput = $('check-input')
 function renderChecklist() {
   const list = $('check-list')
-  const on = !!target.workspace
-  checkInput.disabled = !on
-  $('check-add').disabled = !on
-  $('check-reset').disabled = !on
   const items = box.checklist || []
   const done = items.filter(c => c.done).length
   const pct = items.length ? Math.round(done / items.length * 100) : 0
@@ -1050,7 +1063,6 @@ function renderChecklist() {
   badge.classList.toggle('hidden', !items.length)
   badge.classList.toggle('all-done', items.length > 0 && done === items.length)
   list.innerHTML = ''
-  if (!on) { list.innerHTML = '<div class="empty">Pick or create a box first.</div>'; return }
   if (!items.length) { list.innerHTML = '<div class="empty">No steps. Add one above, or reset to the default list.</div>'; return }
   items.forEach((c, i) => {
     const el = document.createElement('div')
@@ -1072,7 +1084,7 @@ function renderChecklist() {
 function checklistChanged() { saveBox(); renderChecklist() }
 function addCheck() {
   const text = checkInput.value.trim()
-  if (!text || !target.workspace) return
+  if (!text) return
   box.checklist.push({ text, done: false })
   checkInput.value = ''
   checklistChanged()
@@ -1080,7 +1092,6 @@ function addCheck() {
 $('check-add').onclick = addCheck
 checkInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') addCheck() })
 $('check-reset').onclick = async () => {
-  if (!target.workspace) return
   if (!confirm('Reset this box to the default checklist? Your current steps are replaced.')) return
   box.checklist = undefined          // undefined -> main process re-seeds the template
   await api.invoke('write-box', box)
@@ -1093,21 +1104,18 @@ $('check-reset').onclick = async () => {
 // Sends a command to the terminal AND records it in this box's log.
 async function insertToTerm(cmd) {
   sendInsert(cmd)
-  if (target.workspace) {
-    await api.invoke('append-log', cmd)
-    updateLogBadge()
-    if (activeTab === 'log') renderLog()
-  }
+  await api.invoke('append-log', cmd)
+  updateLogBadge()
+  if (activeTab === 'log') renderLog()
 }
 async function updateLogBadge() {
   const badge = $('log-count')
-  const log = target.workspace ? await api.invoke('read-log') : []
+  const log = await api.invoke('read-log')
   badge.textContent = log.length || ''
   badge.classList.toggle('hidden', !log.length)
 }
 async function renderLog() {
   const list = $('log-list')
-  if (!target.workspace) { list.innerHTML = '<div class="empty">Pick or create a box first.</div>'; return }
   const log = await api.invoke('read-log')
   if (!log.length) { list.innerHTML = '<div class="empty">Nothing yet. Commands you click in the playbook or send from the toolbox show up here.</div>'; return }
   list.innerHTML = ''
@@ -1131,7 +1139,6 @@ function logTime(ms) {
   return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 $('log-clear').onclick = async () => {
-  if (!target.workspace) return
   if (!confirm('Clear the command log for this box?')) return
   await api.invoke('clear-log')
   updateLogBadge(); renderLog(); toast('Log cleared')

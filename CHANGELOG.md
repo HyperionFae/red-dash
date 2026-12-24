@@ -1,8 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
+
+### Fixed
+- **Pasting into the terminal** no longer comes out garbled or offset from the prompt. Ctrl+V's own keypress was reaching zsh as ^V ("type the next key literally"), and the shell was told it was an old 8-colour `xterm-color` terminal; it's now `xterm-256color` with truecolor. The terminal also re-measures once its font loads.
+- Right-click in the terminal pastes when nothing is selected.
 
 ### Added
+- **Works without a box** — with no box picked (HTB Academy lessons, practice), Notes, Loot, Creds, Checklist and the command Log all work and save to a shared scratch space instead of being locked. Output, Map and Report still need a box.
+- Right-click in the terminal copies the selection; copying now shows a "Copied" toast.
 - **Attack Map** — a full-window view (◈ MAP in the top bar, or Ctrl+Shift+M) that draws the whole box as a tree so you can see where you are and where to go next. It's all derived from the box's nmap scans, its command log and the files those commands wrote, so it fills in by itself as you work — nothing extra to maintain.
   - **Target → ports → steps → findings.** The target is the root; each open port (service + version) branches off it; every command you ran branches off the port it acts on; and what each command *found* branches off the command.
   - **Findings are parsed from each step's output:** ffuf / gobuster / feroxbuster discovered paths (interesting ones — admin, upload, `.git`, … — float to the top and glow), whatweb technologies, wpscan and nikto findings, nmap `--script vuln` hits, and SMB shares. 
