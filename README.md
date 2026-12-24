@@ -67,6 +67,13 @@ Grab the latest from **[Releases](https://github.com/HyperionFae/red-dash/releas
 
 Then open **Red Dash** from your app menu. Your boxes, notes and creds are kept in `~/.config/red-dash`.
 
+> **AppImage: install it with `install.sh`** instead of running it directly. It unpacks Red Dash into `~/.local/share/red-dash`, adds it to your app menu, and avoids a crash (SIGBUS) when Red Dash quits or is updated while open:
+> ```bash
+> curl -LO https://raw.githubusercontent.com/HyperionFae/red-dash/main/install.sh
+> bash install.sh red-dash-x.y.z-x86_64.AppImage
+> ```
+> Run it again with a newer AppImage to update; the last 2 versions are kept.
+
 > The AppImage needs FUSE. On Ubuntu 24.04+ AppImages can also be blocked by AppArmor's user-namespace rule. If it won't start, use the `.deb`.
 
 ### From source
@@ -80,7 +87,9 @@ npm install
 npm start
 ```
 
-`./install-launcher.sh` adds it to your app menu; `./launch.sh` starts it detached from the terminal. If the terminal ever fails to start after an upgrade, run `npm run setup`. Running from source keeps your data inside the repo folder (git-ignored).
+To install your own build: `npm run dist`, then `./install.sh` (it picks the newest AppImage in `dist/`).
+
+`./install-launcher.sh` instead adds the source checkout to your app menu; `./launch.sh` starts it detached from the terminal. If the terminal ever fails to start after an upgrade, run `npm run setup`. Running from source keeps your data inside the repo folder (git-ignored).
 
 ---
 
