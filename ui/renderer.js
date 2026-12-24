@@ -308,7 +308,7 @@ for (const inp of [inTarget, inDomain]) {
 const selWs = $('sel-workspace')
 async function loadWorkspaces() {
   const list = await api.invoke('list-workspaces')
-  selWs.innerHTML = '<option value="">— pick a box —</option>'
+  selWs.innerHTML = '<option value="">— no box (scratch) —</option>'
   for (const w of list) {
     const o = document.createElement('option')
     o.value = w; o.textContent = w
@@ -325,7 +325,7 @@ async function switchWorkspace(name) {
   selectedNodeId = null
   const res = await api.invoke('set-workspace', name)
   currentOutDir = res.outputDir
-  target.workspace = res.workspace
+  await loadTarget()   // each box has its own target
   updateDeleteBtn(); updateTermTitle()
   clearOutputView()
   await loadBox()
@@ -333,7 +333,7 @@ async function switchWorkspace(name) {
   if (activeTab === 'notes' || activeTab === 'loot') loadNote(activeTab)
   if (mapOpen) renderMap()
 }
-selWs.onchange = () => { if (selWs.value) switchWorkspace(selWs.value) }
+selWs.onchange = () => switchWorkspace(selWs.value)   // '' = back to scratch
 
 const newboxModal = $('modal-newbox')
 const newboxName = $('newbox-name')
@@ -341,12 +341,14 @@ async function createWorkspace() {
   const name = newboxName.value.trim()
   newboxModal.classList.add('hidden')
   if (!name) return
+  // an IP typed but not SET yet still counts for the box being made from scratch
+  if (!target.workspace && (inTarget.value.trim() !== (target.target || '') || inDomain.value.trim() !== (target.domain || ''))) await setTarget()
   const safe = await api.invoke('new-workspace', name)
   if (!safe) return toast('Invalid box name')
   await loadWorkspaces()
   selWs.value = safe
   await switchWorkspace(safe)
-  toast(`Box "${safe}" ready`)
+  toast(target.target || target.domain ? `Box "${safe}" ready` : `Box "${safe}" ready — now set its target`)
 }
 $('btn-new-workspace').onclick = () => {
   newboxName.value = ''
@@ -372,7 +374,7 @@ $('delete-confirm').onclick = async () => {
   deleteModal.classList.add('hidden')
   clearTimeout(noteTimer); noteDirty = false   // don't write notes into a box being deleted
   await api.invoke('delete-workspace', name)
-  target.workspace = ''
+  await loadTarget()
   currentOutDir = ''
   selWs.value = ''
   updateDeleteBtn(); updateTermTitle()
@@ -1557,6 +1559,7 @@ document.addEventListener('keydown', (e) => {
   if (target.workspace) {
     const res = await api.invoke('set-workspace', target.workspace)
     currentOutDir = res.outputDir
+    await loadTarget()
   }
   await loadBox()
   updateDeleteBtn(); updateTermTitle(); clearOutputView()

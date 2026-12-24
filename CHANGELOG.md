@@ -5,6 +5,13 @@
 ### Fixed
 - **Pasting into the terminal** no longer comes out garbled or offset from the prompt. Ctrl+V's own keypress was reaching zsh as ^V ("type the next key literally"), and the shell was told it was an old 8-colour `xterm-color` terminal; it's now `xterm-256color` with truecolor. The terminal also re-measures once its font loads.
 - Right-click in the terminal pastes when nothing is selected.
+- **Each box remembers its own target.** Switching box used to keep the previous box's IP and domain, so a command could go to the wrong machine. The open box keeps the target you had; other existing boxes start empty until you set theirs once.
+- Choosing "no box" in the box list now really leaves the box; before, notes kept saving to the old one.
+- Creds, notes, checklist and log are saved safely: a crash mid-save can't leave a half-written file, and a damaged file is set aside as `*.broken-…` instead of being overwritten.
+- Reloading the window no longer lets the old terminal's exit close the new one.
+- Closing the window while a terminal is still printing no longer risks an error.
+- Kerbrute's install hint is a command that works.
+- Service versions with `&` and similar characters show correctly in the map and reports.
 
 ### Added
 - **Works without a box** — with no box picked (HTB Academy lessons, practice), Notes, Loot, Creds, Checklist and the command Log all work and save to a shared scratch space instead of being locked. Output, Map and Report still need a box.

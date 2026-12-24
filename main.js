@@ -28,6 +28,33 @@ const { execSync, execFileSync, spawn } = require('child_process')
   }
 })()
 
+// ---- safe files ----
+// Write to a temp file, then rename it into place. A crash or full disk
+// part-way through leaves the old file intact instead of a half-written one.
+function writeSafe(file, text) {
+  let dest = file, mode = 0o644
+  try { dest = fs.realpathSync(file); mode = fs.statSync(dest).mode & 0o777 } catch {}
+  const tmp = dest + '.tmp'
+  try {
+    const fd = fs.openSync(tmp, 'w', mode)
+    try { fs.writeFileSync(fd, text); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+    fs.renameSync(tmp, dest)
+  } catch (e) {
+    try { fs.unlinkSync(tmp) } catch {}
+    throw e
+  }
+}
+// Read one of the user's JSON files. If it's damaged, move it aside as
+// *.broken-<time> so the next save can't overwrite what's still in it.
+function readUserJson(file, fallback) {
+  let text
+  try { text = fs.readFileSync(file, 'utf8') } catch { return fallback }
+  try { return JSON.parse(text) } catch {
+    try { fs.renameSync(file, `${file}.broken-${Date.now()}`) } catch {}
+    return fallback
+  }
+}
+
 // ---- paths ----
 // ROOT holds the app's own files (read-only once packaged — an AppImage is a
 // read-only mount). DATA holds everything the user creates: boxes, state and
@@ -48,15 +75,20 @@ if (!fs.existsSync(MY)) fs.writeFileSync(MY, JSON.stringify({ examples: [] }, nu
 
 // ---- state ----
 function loadState() {
-  try { return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) }
-  catch { return { target: '', domain: '', workspace: '' } }
+  const s = readUserJson(STATE_FILE, null)
+  return s && typeof s === 'object' ? s : { target: '', domain: '', workspace: '' }
 }
-function saveState(s) { try { fs.writeFileSync(STATE_FILE, JSON.stringify(s, null, 2)) } catch {} }
+function saveState(s) { try { writeSafe(STATE_FILE, JSON.stringify(s, null, 2)) } catch {} }
 let state = loadState()
 state.dismissedTools = state.dismissedTools || []
 
 // ---- window ----
 let win
+// Terminals and file watchers can still fire while the window is closing, and
+// sending to a destroyed window throws.
+function sendUI(ch, ...args) {
+  if (win && !win.isDestroyed()) win.webContents.send(ch, ...args)
+}
 function createWindow() {
   win = new BrowserWindow({
     width: 1500,
@@ -73,6 +105,7 @@ function createWindow() {
       sandbox: true
     }
   })
+  win.on('closed', () => { win = null })
   // the UI is a single local page — never navigate away or open popups
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -101,9 +134,15 @@ function spawnShell(id, size) {
     // of the old one (SIGWINCH), leaving a ghosted double prompt.
     cols: size?.cols || 100, rows: size?.rows || 30
   })
-  p.onData(d => { if (win) win.webContents.send('term-out', { id, data: d }) })
-  p.onExit(() => { shells.delete(id); if (win) win.webContents.send('term-exit', { id }) })
   shells.set(id, p)
+  // After a page reload a new shell reuses this id, so ignore anything a
+  // replaced shell still says — its late exit would close the new terminal.
+  p.onData(d => { if (shells.get(id) === p) sendUI('term-out', { id, data: d }) })
+  p.onExit(() => {
+    if (shells.get(id) !== p) return
+    shells.delete(id)
+    sendUI('term-exit', { id })
+  })
 }
 // a page reload re-creates terminals from scratch — kill any orphaned shells first
 ipcMain.on('term-reset', () => { for (const p of shells.values()) { try { p.kill() } catch {} } shells.clear() })
@@ -120,25 +159,25 @@ function readJson(file, fallback) {
 }
 ipcMain.handle('get-examples', () => {
   const starter = readJson(path.join(LIB, 'examples.json'), { examples: [] })
-  const mine = readJson(MY, { examples: [] })
+  const mine = readUserJson(MY, { examples: [] })
   const s = (starter.examples || []).map(x => ({ ...x, mine: false }))
   const m = (mine.examples || []).map((x, i) => ({ ...x, mine: true, mineIndex: i }))
   return [...s, ...m]
 })
 ipcMain.handle('add-example', (ev, ex) => {
-  const mine = readJson(MY, { examples: [] })
+  const mine = readUserJson(MY, { examples: [] })
   mine.examples = mine.examples || []
   mine.examples.push(ex)
-  fs.writeFileSync(MY, JSON.stringify(mine, null, 2))
+  writeSafe(MY, JSON.stringify(mine, null, 2))
   return true
 })
 // `index` is the position within my_examples.json (the renderer tracks it)
 ipcMain.handle('delete-example', (ev, index) => {
-  const mine = readJson(MY, { examples: [] })
+  const mine = readUserJson(MY, { examples: [] })
   mine.examples = mine.examples || []
   if (!Number.isInteger(index) || index < 0 || index >= mine.examples.length) return false
   mine.examples.splice(index, 1)
-  fs.writeFileSync(MY, JSON.stringify(mine, null, 2))
+  writeSafe(MY, JSON.stringify(mine, null, 2))
   return true
 })
 
@@ -154,8 +193,20 @@ ipcMain.handle('set-target', (ev, t) => {
   state.target = t.target || ''
   state.domain = t.domain || ''
   saveState(state)
+  saveBoxTarget()
   return state
 })
+// Each box remembers its own target (target.json in its folder; scratch has one
+// too). state.target / state.domain always mirror the box that's open.
+function targetFile() { return path.join(dataDir(), 'target.json') }
+function saveBoxTarget() {
+  try { writeSafe(targetFile(), JSON.stringify({ target: state.target || '', domain: state.domain || '' }, null, 2)) } catch {}
+}
+function loadBoxTarget() {
+  const t = readUserJson(targetFile(), {}) || {}
+  state.target = String(t.target || '')
+  state.domain = String(t.domain || '')
+}
 
 // ---- workspaces ----
 function workspaceDir() { return state.workspace ? path.join(WORKSPACES, state.workspace) : '' }
@@ -165,6 +216,8 @@ function outputDir() { const d = workspaceDir(); return d ? path.join(d, 'output
 // modules) it's a shared scratch folder, so the app stays fully usable
 // without ever having to make a box.
 const SCRATCH = path.join(DATA, 'scratch')
+// upgrading from a version with one shared target: it belongs to the open box
+if ((state.target || state.domain) && !fs.existsSync(targetFile())) saveBoxTarget()
 function dataDir() {
   const d = workspaceDir()
   if (d) return d
@@ -205,12 +258,20 @@ function safeName(name) {
 ipcMain.handle('new-workspace', (ev, name) => {
   const safe = safeName(name)
   if (!safe) return ''
-  ensureDirs(path.join(WORKSPACES, safe))
+  const dir = path.join(WORKSPACES, safe)
+  const isNew = !fs.existsSync(dir)
+  ensureDirs(dir)
+  // "set a target, then make a box for it": with no box open, the new box takes
+  // the current target. From inside another box it starts empty instead.
+  if (isNew && !state.workspace && (state.target || state.domain)) {
+    try { writeSafe(path.join(dir, 'target.json'), JSON.stringify({ target: state.target || '', domain: state.domain || '' }, null, 2)) } catch {}
+  }
   return safe
 })
 ipcMain.handle('set-workspace', (ev, name) => {
   name = safeName(name)
   state.workspace = name
+  loadBoxTarget()
   saveState(state)
   const dir = workspaceDir()
   if (dir) ensureDirs(dir)
@@ -229,6 +290,7 @@ ipcMain.handle('delete-workspace', (ev, name) => {
   try { fs.rmSync(path.join(WORKSPACES, safe), { recursive: true, force: true }) } catch {}
   if (state.workspace === safe) {
     state.workspace = ''
+    loadBoxTarget()
     saveState(state)
     try { if (outputWatcher) outputWatcher.close() } catch {}
   }
@@ -248,7 +310,7 @@ ipcMain.handle('read-note', (ev, type) => {
 ipcMain.handle('write-note', (ev, type, text) => {
   const f = noteFile(type)
   if (!f) return false
-  try { fs.writeFileSync(f, text); return true } catch { return false }
+  try { writeSafe(f, text); return true } catch { return false }
 })
 
 // ---- per-box data: ports + creds (workspaces/<box>/box.json) ----
@@ -292,12 +354,12 @@ function cleanBox(b) {
 }
 ipcMain.handle('read-box', () => {
   const f = boxFile()
-  return cleanBox(f ? readJson(f, {}) : {})
+  return cleanBox(f ? readUserJson(f, {}) : {})
 })
 ipcMain.handle('write-box', (ev, data) => {
   const f = boxFile()
   if (!f) return false
-  try { fs.writeFileSync(f, JSON.stringify(cleanBox(data), null, 2)); return true } catch { return false }
+  try { writeSafe(f, JSON.stringify(cleanBox(data), null, 2)); return true } catch { return false }
 })
 
 // Open TCP ports from every nmap XML file in this box. If a target IP is set,
@@ -338,30 +400,30 @@ ipcMain.handle('append-log', (ev, cmd) => {
   const f = logFile()
   cmd = String(cmd || '').trim()
   if (!f || !cmd) return false
-  const log = readJson(f, [])
+  const log = readUserJson(f, [])
   const arr = Array.isArray(log) ? log : []
   // skip a verbatim repeat of the last command (double-clicks etc.)
   if (arr.length && arr[arr.length - 1].cmd === cmd) return true
   arr.push({ t: Date.now(), cmd })
-  try { fs.writeFileSync(f, JSON.stringify(arr.slice(-MAX_LOG), null, 2)); return true } catch { return false }
+  try { writeSafe(f, JSON.stringify(arr.slice(-MAX_LOG), null, 2)); return true } catch { return false }
 })
 ipcMain.handle('read-log', () => {
   const f = logFile()
-  const log = f ? readJson(f, []) : []
+  const log = f ? readUserJson(f, []) : []
   return Array.isArray(log) ? log : []
 })
 ipcMain.handle('delete-log-entry', (ev, i) => {
   const f = logFile()
   if (!f) return false
-  const arr = readJson(f, [])
+  const arr = readUserJson(f, [])
   if (!Array.isArray(arr) || !Number.isInteger(i) || i < 0 || i >= arr.length) return false
   arr.splice(i, 1)
-  try { fs.writeFileSync(f, JSON.stringify(arr, null, 2)); return true } catch { return false }
+  try { writeSafe(f, JSON.stringify(arr, null, 2)); return true } catch { return false }
 })
 ipcMain.handle('clear-log', () => {
   const f = logFile()
   if (!f) return false
-  try { fs.writeFileSync(f, '[]'); return true } catch { return false }
+  try { writeSafe(f, '[]'); return true } catch { return false }
 })
 
 // ---- output files ----
@@ -398,7 +460,7 @@ function startWatching() {
   if (!base || !fs.existsSync(base)) return
   try {
     outputWatcher = fs.watch(base, { recursive: true }, () => {
-      if (win) win.webContents.send('output-changed')
+      sendUI('output-changed')
     })
   } catch {}
 }
@@ -406,6 +468,16 @@ function startWatching() {
 // ---- report export ----
 // Pulls together everything on a box (target, ports/services, creds, checklist,
 // command log, notes, loot, output files) into a Markdown / HTML / PDF write-up.
+// nmap escapes text in its XML (&amp;, &#45; …) — turn it back into plain text;
+// the UI and the HTML report do their own escaping when they show it.
+const XML_ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+function unXml(s) {
+  return s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/gi, (m, hex, dec, name) => {
+    if (name) return XML_ENT[name.toLowerCase()]
+    const n = hex ? parseInt(hex, 16) : +dec
+    return n <= 0x10ffff ? String.fromCodePoint(n) : m
+  })
+}
 function parseNmapServices(xml, targetIp) {
   const hosts = xml.split(/<host[\s>]/).slice(1)
   const pick = targetIp ? hosts.filter(h => h.includes(`addr="${targetIp}"`)) : []
@@ -416,7 +488,7 @@ function parseNmapServices(xml, targetIp) {
       const body = m[3]
       if (!/<state\s+state="open"/.test(body)) continue
       const svc = body.match(/<service\s+([^>]*?)\/?>/)
-      const attr = (a) => { const r = svc && svc[1].match(new RegExp(a + '="([^"]*)"')); return r ? r[1] : '' }
+      const attr = (a) => { const r = svc && svc[1].match(new RegExp(a + '="([^"]*)"')); return r ? unXml(r[1]) : '' }
       const ver = [attr('product'), attr('version'), attr('extrainfo')].filter(Boolean).join(' ')
       out.push({ port: `${m[2]}/${m[1]}`, service: attr('name'), version: ver })
     }
@@ -428,7 +500,7 @@ function parseNmapServices(xml, targetIp) {
 }
 function collectReport() {
   const dir = workspaceDir()
-  const b = cleanBox(dir ? readJson(boxFile(), {}) : {})
+  const b = cleanBox(dir ? readUserJson(boxFile(), {}) : {})
   // open services from every nmap XML in the box
   const services = []
   const seen = new Set()
@@ -441,7 +513,7 @@ function collectReport() {
     } }
     try { walk(ndir) } catch {}
   }
-  const log = Array.isArray(readJson(logFile(), [])) ? readJson(logFile(), []) : []
+  const log = Array.isArray(readUserJson(logFile(), [])) ? readUserJson(logFile(), []) : []
   const readFileSafe = (f) => { try { return fs.readFileSync(f, 'utf8') } catch { return '' } }
   return {
     box: state.workspace || '(no box)',
@@ -661,7 +733,7 @@ function cmdTool(cmd) {
 }
 // the box's end goals, taken from its checklist (user flag / root / admin …)
 function objectiveNode() {
-  const b = cleanBox(readJson(boxFile(), {}))
+  const b = cleanBox(readUserJson(boxFile(), {}))
   const goals = (b.checklist || []).filter(c => /flag|\broot\b|\buser\b|administrator|foothold|privilege|priv\s*esc/i.test(c.text))
   if (!goals.length) return null
   return { id: 'goal', kind: 'goal', children: goals.map((c, i) => ({ id: 'goal:' + i, kind: 'goalitem', label: c.text, done: !!c.done })) }
@@ -695,7 +767,7 @@ function buildTree() {
   }
 
   // the command log -> a branch under the port each command acts on
-  const log = Array.isArray(readJson(logFile(), [])) ? readJson(logFile(), []) : []
+  const log = Array.isArray(readUserJson(logFile(), [])) ? readUserJson(logFile(), []) : []
   const hostNode = { id: 'host', kind: 'host', children: [] }
   const findKids = (cmd, cmdId) => findingsForCmd(cmd).map((f, fi) => ({
     id: cmdId + ':f' + fi, kind: 'find', label: f.label, detail: f.detail || '', hot: !!f.hot, more: !!f.more
@@ -838,7 +910,7 @@ const TOOL_CHECKS = {
   ftp:          { bins: ['ftp'], pkg: { pacman: 'inetutils', apt: 'ftp', dnf: 'ftp', zypper: 'ftp' } },
   shells:       { bins: ['nc'], pkg: { pacman: 'openbsd-netcat', apt: 'netcat-openbsd', dnf: 'nmap-ncat', zypper: 'netcat-openbsd', apk: 'netcat-openbsd' }, note: 'Responder: pipx install responder' },
   burpsuite:    { bins: ['burpsuite', 'burpsuite-pro'], any: true, note: 'download from portswigger.net/burp   # or AUR: yay -S burpsuite' },
-  kerbrute:     { bins: ['kerbrute'], note: 'go install github.com/ ... /kerbrute@latest   # or a release from github.com/ropnop/kerbrute' },
+  kerbrute:     { bins: ['kerbrute'], note: 'go install github.com/ropnop/kerbrute@latest   # or a release from github.com/ropnop/kerbrute' },
   bloodhound:   { bins: ['bloodhound-python'], note: 'pipx install bloodhound' },
   // privesc / winpe are "run on the victim" helpers (linpeas, winPEAS, sudo -l,
   // whoami) — nothing for the attacker box to install, so don't nag about them.
@@ -875,7 +947,7 @@ function buildHint(def) {
 // file by hand
 function requiredToolGroups() {
   const starter = readJson(path.join(LIB, 'examples.json'), { examples: [] })
-  const mine = readJson(MY, { examples: [] })
+  const mine = readUserJson(MY, { examples: [] })
   const names = new Set()
   for (const ex of [...(starter.examples || []), ...(mine.examples || [])]) {
     if (ex.tool) names.add(ex.tool)

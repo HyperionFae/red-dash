@@ -95,8 +95,8 @@ To install your own build: `npm run dist`, then `./install.sh` (it picks the new
 
 ## Use it
 
-1. **Set a target**: IP (and domain if there is one), press Enter
-2. **New box**: one per machine you're working on
+1. **New box**: one per machine you're working on
+2. **Set its target**: IP (and domain if there is one), press Enter. Each box remembers its own
 3. **Click a playbook command**: it drops into the terminal, press Enter
 4. **Read the results** on the right: parsed tables, no re-running
 5. **Found creds?** Add them in the **Creds** tab and every login command fills itself in
