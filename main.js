@@ -3,7 +3,7 @@ const pty = require('node-pty')
 const fs = require('fs')
 const path = require('path')
 const os = require('os')
-const { execSync, spawn } = require('child_process')
+const { execSync, execFileSync, spawn } = require('child_process')
 
 // ---- clean environment ----
 // The AppImage launcher adds its own variables to the environment. Every
@@ -28,6 +28,33 @@ const { execSync, spawn } = require('child_process')
   }
 })()
 
+// ---- safe files ----
+// Write to a temp file, then rename it into place. A crash or full disk
+// part-way through leaves the old file intact instead of a half-written one.
+function writeSafe(file, text) {
+  let dest = file, mode = 0o644
+  try { dest = fs.realpathSync(file); mode = fs.statSync(dest).mode & 0o777 } catch {}
+  const tmp = dest + '.tmp'
+  try {
+    const fd = fs.openSync(tmp, 'w', mode)
+    try { fs.writeFileSync(fd, text); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+    fs.renameSync(tmp, dest)
+  } catch (e) {
+    try { fs.unlinkSync(tmp) } catch {}
+    throw e
+  }
+}
+// Read one of the user's JSON files. If it's damaged, move it aside as
+// *.broken-<time> so the next save can't overwrite what's still in it.
+function readUserJson(file, fallback) {
+  let text
+  try { text = fs.readFileSync(file, 'utf8') } catch { return fallback }
+  try { return JSON.parse(text) } catch {
+    try { fs.renameSync(file, `${file}.broken-${Date.now()}`) } catch {}
+    return fallback
+  }
+}
+
 // ---- paths ----
 // ROOT holds the app's own files (read-only once packaged — an AppImage is a
 // read-only mount). DATA holds everything the user creates: boxes, state and
@@ -48,15 +75,20 @@ if (!fs.existsSync(MY)) fs.writeFileSync(MY, JSON.stringify({ examples: [] }, nu
 
 // ---- state ----
 function loadState() {
-  try { return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) }
-  catch { return { target: '', domain: '', workspace: '' } }
+  const s = readUserJson(STATE_FILE, null)
+  return s && typeof s === 'object' ? s : { target: '', domain: '', workspace: '' }
 }
-function saveState(s) { try { fs.writeFileSync(STATE_FILE, JSON.stringify(s, null, 2)) } catch {} }
+function saveState(s) { try { writeSafe(STATE_FILE, JSON.stringify(s, null, 2)) } catch {} }
 let state = loadState()
 state.dismissedTools = state.dismissedTools || []
 
 // ---- window ----
 let win
+// Terminals and file watchers can still fire while the window is closing, and
+// sending to a destroyed window throws.
+function sendUI(ch, ...args) {
+  if (win && !win.isDestroyed()) win.webContents.send(ch, ...args)
+}
 function createWindow() {
   win = new BrowserWindow({
     width: 1500,
@@ -73,6 +105,7 @@ function createWindow() {
       sandbox: true
     }
   })
+  win.on('closed', () => { win = null })
   // the UI is a single local page — never navigate away or open popups
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -89,18 +122,27 @@ let activeShellId = null    // the tab the box-switch `cd` is typed into
 function spawnShell(id, size) {
   const shell = process.env.SHELL || 'bash'
   const p = pty.spawn(shell, [], {
-    name: 'xterm-color',
+    // xterm.js is a full xterm-256color terminal. The old 'xterm-color' name
+    // (8 colours, missing cursor commands) made zsh misjudge where the cursor
+    // was, so pasted text drew offset from the prompt.
+    name: 'xterm-256color',
     cwd: workspaceDir() || process.env.HOME || os.homedir(),
-    env: process.env,
+    env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
     // spawn at the terminal's real on-screen size (not a guessed default) so
     // the shell draws its first prompt at the right width — spawning smaller
     // then resizing a moment later makes zsh redraw the prompt line on top
     // of the old one (SIGWINCH), leaving a ghosted double prompt.
     cols: size?.cols || 100, rows: size?.rows || 30
   })
-  p.onData(d => { if (win) win.webContents.send('term-out', { id, data: d }) })
-  p.onExit(() => { shells.delete(id); if (win) win.webContents.send('term-exit', { id }) })
   shells.set(id, p)
+  // After a page reload a new shell reuses this id, so ignore anything a
+  // replaced shell still says — its late exit would close the new terminal.
+  p.onData(d => { if (shells.get(id) === p) sendUI('term-out', { id, data: d }) })
+  p.onExit(() => {
+    if (shells.get(id) !== p) return
+    shells.delete(id)
+    sendUI('term-exit', { id })
+  })
 }
 // a page reload re-creates terminals from scratch — kill any orphaned shells first
 ipcMain.on('term-reset', () => { for (const p of shells.values()) { try { p.kill() } catch {} } shells.clear() })
@@ -117,25 +159,25 @@ function readJson(file, fallback) {
 }
 ipcMain.handle('get-examples', () => {
   const starter = readJson(path.join(LIB, 'examples.json'), { examples: [] })
-  const mine = readJson(MY, { examples: [] })
+  const mine = readUserJson(MY, { examples: [] })
   const s = (starter.examples || []).map(x => ({ ...x, mine: false }))
   const m = (mine.examples || []).map((x, i) => ({ ...x, mine: true, mineIndex: i }))
   return [...s, ...m]
 })
 ipcMain.handle('add-example', (ev, ex) => {
-  const mine = readJson(MY, { examples: [] })
+  const mine = readUserJson(MY, { examples: [] })
   mine.examples = mine.examples || []
   mine.examples.push(ex)
-  fs.writeFileSync(MY, JSON.stringify(mine, null, 2))
+  writeSafe(MY, JSON.stringify(mine, null, 2))
   return true
 })
 // `index` is the position within my_examples.json (the renderer tracks it)
 ipcMain.handle('delete-example', (ev, index) => {
-  const mine = readJson(MY, { examples: [] })
+  const mine = readUserJson(MY, { examples: [] })
   mine.examples = mine.examples || []
   if (!Number.isInteger(index) || index < 0 || index >= mine.examples.length) return false
   mine.examples.splice(index, 1)
-  fs.writeFileSync(MY, JSON.stringify(mine, null, 2))
+  writeSafe(MY, JSON.stringify(mine, null, 2))
   return true
 })
 
@@ -151,12 +193,41 @@ ipcMain.handle('set-target', (ev, t) => {
   state.target = t.target || ''
   state.domain = t.domain || ''
   saveState(state)
+  saveBoxTarget()
   return state
 })
+// Each box remembers its own target (target.json in its folder; scratch has one
+// too). state.target / state.domain always mirror the box that's open.
+function targetFile() { return path.join(dataDir(), 'target.json') }
+function saveBoxTarget() {
+  try { writeSafe(targetFile(), JSON.stringify({ target: state.target || '', domain: state.domain || '' }, null, 2)) } catch {}
+}
+function loadBoxTarget() {
+  const t = readUserJson(targetFile(), {}) || {}
+  state.target = String(t.target || '')
+  state.domain = String(t.domain || '')
+}
 
 // ---- workspaces ----
 function workspaceDir() { return state.workspace ? path.join(WORKSPACES, state.workspace) : '' }
 function outputDir() { const d = workspaceDir(); return d ? path.join(d, 'output') : '' }
+// Where notes, loot, creds, checklist and the command log live. With a box
+// picked that's the box's folder; with no box (lessons, practice, Academy
+// modules) it's a shared scratch folder, so the app stays fully usable
+// without ever having to make a box.
+const SCRATCH = path.join(DATA, 'scratch')
+// upgrading from a version with one shared target: it belongs to the open box
+if ((state.target || state.domain) && !fs.existsSync(targetFile())) saveBoxTarget()
+function dataDir() {
+  const d = workspaceDir()
+  if (d) return d
+  try {
+    fs.mkdirSync(SCRATCH, { recursive: true })
+    if (!fs.existsSync(path.join(SCRATCH, 'notes.md'))) fs.writeFileSync(path.join(SCRATCH, 'notes.md'), '# Scratch notes\n')
+    if (!fs.existsSync(path.join(SCRATCH, 'loot.md'))) fs.writeFileSync(path.join(SCRATCH, 'loot.md'), '# Scratch loot\n')
+  } catch {}
+  return SCRATCH
+}
 
 ipcMain.handle('list-workspaces', () => {
   try {
@@ -187,21 +258,31 @@ function safeName(name) {
 ipcMain.handle('new-workspace', (ev, name) => {
   const safe = safeName(name)
   if (!safe) return ''
-  ensureDirs(path.join(WORKSPACES, safe))
+  const dir = path.join(WORKSPACES, safe)
+  const isNew = !fs.existsSync(dir)
+  ensureDirs(dir)
+  // "set a target, then make a box for it": with no box open, the new box takes
+  // the current target. From inside another box it starts empty instead.
+  if (isNew && !state.workspace && (state.target || state.domain)) {
+    try { writeSafe(path.join(dir, 'target.json'), JSON.stringify({ target: state.target || '', domain: state.domain || '' }, null, 2)) } catch {}
+  }
   return safe
 })
 ipcMain.handle('set-workspace', (ev, name) => {
   name = safeName(name)
+  const changed = state.workspace !== name
   state.workspace = name
+  loadBoxTarget()
   saveState(state)
   const dir = workspaceDir()
   if (dir) ensureDirs(dir)
   // Ctrl+U first: wipe anything sitting un-run at the prompt (e.g. a playbook
   // command that was clicked but not entered) — otherwise the cd gets glued
   // onto the end of it and the Enter runs that half-typed command. Only the
+  // (On launch the shell already starts in the box, so there's nothing to do.)
   // active tab follows the box; other tabs (e.g. a listener) stay put.
   const activeShell = shells.get(activeShellId)
-  if (activeShell && dir) activeShell.write(`\x15cd "${dir}"\n`)
+  if (activeShell && dir && changed) activeShell.write(`\x15cd "${dir}"\n`)
   startWatching()
   return { workspace: name, outputDir: outputDir() }
 })
@@ -211,6 +292,7 @@ ipcMain.handle('delete-workspace', (ev, name) => {
   try { fs.rmSync(path.join(WORKSPACES, safe), { recursive: true, force: true }) } catch {}
   if (state.workspace === safe) {
     state.workspace = ''
+    loadBoxTarget()
     saveState(state)
     try { if (outputWatcher) outputWatcher.close() } catch {}
   }
@@ -219,8 +301,7 @@ ipcMain.handle('delete-workspace', (ev, name) => {
 
 // ---- notes / loot ----
 function noteFile(type) {
-  const dir = workspaceDir()
-  if (!dir) return ''
+  const dir = dataDir()
   return path.join(dir, type === 'loot' ? 'loot.md' : 'notes.md')
 }
 ipcMain.handle('read-note', (ev, type) => {
@@ -231,7 +312,7 @@ ipcMain.handle('read-note', (ev, type) => {
 ipcMain.handle('write-note', (ev, type, text) => {
   const f = noteFile(type)
   if (!f) return false
-  try { fs.writeFileSync(f, text); return true } catch { return false }
+  try { writeSafe(f, text); return true } catch { return false }
 })
 
 // ---- per-box data: ports + creds (workspaces/<box>/box.json) ----
@@ -255,7 +336,7 @@ const DEFAULT_CHECKLIST = [
   'Root / Administrator flag',
   'Loot creds + write it up'
 ].map(text => ({ text, done: false }))
-function boxFile() { const d = workspaceDir(); return d ? path.join(d, 'box.json') : '' }
+function boxFile() { return path.join(dataDir(), 'box.json') }
 // keep only real ports / ranges ("22", "1-1000"); anything else is dropped
 function cleanPorts(s) {
   return (String(s || '').match(/\d+(?:-\d+)?/g) || []).join(',')
@@ -275,12 +356,12 @@ function cleanBox(b) {
 }
 ipcMain.handle('read-box', () => {
   const f = boxFile()
-  return cleanBox(f ? readJson(f, {}) : {})
+  return cleanBox(f ? readUserJson(f, {}) : {})
 })
 ipcMain.handle('write-box', (ev, data) => {
   const f = boxFile()
   if (!f) return false
-  try { fs.writeFileSync(f, JSON.stringify(cleanBox(data), null, 2)); return true } catch { return false }
+  try { writeSafe(f, JSON.stringify(cleanBox(data), null, 2)); return true } catch { return false }
 })
 
 // Open TCP ports from every nmap XML file in this box. If a target IP is set,
@@ -316,35 +397,35 @@ ipcMain.handle('get-ports', () => nmapPorts())
 // sends). It's intentionally not a shell-history scraper — it logs what the
 // app sent, which is reliable and is what the report is built from.
 const MAX_LOG = 2000
-function logFile() { const d = workspaceDir(); return d ? path.join(d, 'commands.json') : '' }
+function logFile() { return path.join(dataDir(), 'commands.json') }
 ipcMain.handle('append-log', (ev, cmd) => {
   const f = logFile()
   cmd = String(cmd || '').trim()
   if (!f || !cmd) return false
-  const log = readJson(f, [])
+  const log = readUserJson(f, [])
   const arr = Array.isArray(log) ? log : []
   // skip a verbatim repeat of the last command (double-clicks etc.)
   if (arr.length && arr[arr.length - 1].cmd === cmd) return true
   arr.push({ t: Date.now(), cmd })
-  try { fs.writeFileSync(f, JSON.stringify(arr.slice(-MAX_LOG), null, 2)); return true } catch { return false }
+  try { writeSafe(f, JSON.stringify(arr.slice(-MAX_LOG), null, 2)); return true } catch { return false }
 })
 ipcMain.handle('read-log', () => {
   const f = logFile()
-  const log = f ? readJson(f, []) : []
+  const log = f ? readUserJson(f, []) : []
   return Array.isArray(log) ? log : []
 })
 ipcMain.handle('delete-log-entry', (ev, i) => {
   const f = logFile()
   if (!f) return false
-  const arr = readJson(f, [])
+  const arr = readUserJson(f, [])
   if (!Array.isArray(arr) || !Number.isInteger(i) || i < 0 || i >= arr.length) return false
   arr.splice(i, 1)
-  try { fs.writeFileSync(f, JSON.stringify(arr, null, 2)); return true } catch { return false }
+  try { writeSafe(f, JSON.stringify(arr, null, 2)); return true } catch { return false }
 })
 ipcMain.handle('clear-log', () => {
   const f = logFile()
   if (!f) return false
-  try { fs.writeFileSync(f, '[]'); return true } catch { return false }
+  try { writeSafe(f, '[]'); return true } catch { return false }
 })
 
 // ---- output files ----
@@ -381,7 +462,7 @@ function startWatching() {
   if (!base || !fs.existsSync(base)) return
   try {
     outputWatcher = fs.watch(base, { recursive: true }, () => {
-      if (win) win.webContents.send('output-changed')
+      sendUI('output-changed')
     })
   } catch {}
 }
@@ -389,6 +470,16 @@ function startWatching() {
 // ---- report export ----
 // Pulls together everything on a box (target, ports/services, creds, checklist,
 // command log, notes, loot, output files) into a Markdown / HTML / PDF write-up.
+// nmap escapes text in its XML (&amp;, &#45; …) — turn it back into plain text;
+// the UI and the HTML report do their own escaping when they show it.
+const XML_ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+function unXml(s) {
+  return s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/gi, (m, hex, dec, name) => {
+    if (name) return XML_ENT[name.toLowerCase()]
+    const n = hex ? parseInt(hex, 16) : +dec
+    return n <= 0x10ffff ? String.fromCodePoint(n) : m
+  })
+}
 function parseNmapServices(xml, targetIp) {
   const hosts = xml.split(/<host[\s>]/).slice(1)
   const pick = targetIp ? hosts.filter(h => h.includes(`addr="${targetIp}"`)) : []
@@ -399,7 +490,7 @@ function parseNmapServices(xml, targetIp) {
       const body = m[3]
       if (!/<state\s+state="open"/.test(body)) continue
       const svc = body.match(/<service\s+([^>]*?)\/?>/)
-      const attr = (a) => { const r = svc && svc[1].match(new RegExp(a + '="([^"]*)"')); return r ? r[1] : '' }
+      const attr = (a) => { const r = svc && svc[1].match(new RegExp(a + '="([^"]*)"')); return r ? unXml(r[1]) : '' }
       const ver = [attr('product'), attr('version'), attr('extrainfo')].filter(Boolean).join(' ')
       out.push({ port: `${m[2]}/${m[1]}`, service: attr('name'), version: ver })
     }
@@ -411,7 +502,7 @@ function parseNmapServices(xml, targetIp) {
 }
 function collectReport() {
   const dir = workspaceDir()
-  const b = cleanBox(dir ? readJson(boxFile(), {}) : {})
+  const b = cleanBox(dir ? readUserJson(boxFile(), {}) : {})
   // open services from every nmap XML in the box
   const services = []
   const seen = new Set()
@@ -424,7 +515,7 @@ function collectReport() {
     } }
     try { walk(ndir) } catch {}
   }
-  const log = Array.isArray(readJson(logFile(), [])) ? readJson(logFile(), []) : []
+  const log = Array.isArray(readUserJson(logFile(), [])) ? readUserJson(logFile(), []) : []
   const readFileSafe = (f) => { try { return fs.readFileSync(f, 'utf8') } catch { return '' } }
   return {
     box: state.workspace || '(no box)',
@@ -502,6 +593,210 @@ function reportHtml(d) {
   h += '<footer>Generated by Red Dash</footer></body></html>'
   return h
 }
+// ---- attack map ----
+// Turns what a box already knows — the open ports from its nmap scans, the
+// commands in its log, and the files those commands wrote — into a branching
+// map: target -> each open port -> the steps run against it -> what each step
+// found. Nothing new is stored; it's all derived, so the map fills in by itself
+// as you scan and run commands, like the rest of the app.
+//
+// How a logged command finds its port: an explicit :PORT in a URL wins (if nmap
+// saw that port open); otherwise the tool name points at a service (smbclient ->
+// SMB, wpscan -> http, ...) and we attach it to the matching open port. A command
+// we can't place (an nmap scan of the whole host, say) goes under a "host" node.
+const PORT_HINTS = [
+  { re: /\bnxc\s+winrm\b|\bevil-winrm\b/i, svc: ['winrm', 'wsman'], port: 5985 },
+  { re: /\b(smbclient|smbmap|enum4linux(?:-ng)?|rpcclient|crackmapexec)\b|\bnxc\s+smb\b|\bimpacket-(psexec|secretsdump|smbexec|wmiexec)\b/i, svc: ['microsoft-ds', 'netbios-ssn', 'smb', 'samba'], port: 445 },
+  { re: /\bshowmount\b/i, svc: ['nfs', 'rpcbind', 'mountd'], port: 2049 },
+  { re: /\bldap(search|domaindump)?\b/i, svc: ['ldap'], port: 389 },
+  { re: /\bsnmpwalk\b/i, svc: ['snmp'], port: 161 },
+  { re: /\bkerbrute\b|\bimpacket-(getnpusers|getuserspns|gettgt)\b/i, svc: ['kerberos', 'kerberos-sec'], port: 88 },
+  { re: /\bssh\b|\bsshuttle\b/i, svc: ['ssh'], port: 22 },
+  { re: /\bftp\b/i, svc: ['ftp'], port: 21 },
+  { re: /\b(dig|dnsrecon|dnsenum)\b/i, svc: ['domain', 'dns'], port: 53 },
+  { re: /\b(wpscan|nikto|whatweb|gobuster|ffuf|feroxbuster|sqlmap|git-dumper)\b|https?:\/\//i, svc: ['http', 'ssl/http', 'http-proxy', 'http-alt'], port: 80 }
+]
+function portForCmd(cmd, portNodes, svcByNum) {
+  // an explicit :PORT in a URL / host:port wins — but only if nmap saw it open
+  const m = cmd.match(/:(\d{2,5})(?=[\/\s"'\\]|$)/)
+  if (m && portNodes[+m[1]]) return +m[1]
+  for (const h of PORT_HINTS) {
+    if (!h.re.test(cmd)) continue
+    // a known-open port whose service matches the hint
+    for (const num in svcByNum) if (h.svc.some(s => svcByNum[num].includes(s))) return +num
+    // else the hint's default port, only if nmap saw it open; else host-level
+    return portNodes[h.port] ? h.port : null
+  }
+  return null
+}
+// ---- findings: parse the file a command wrote into child nodes ----
+// A logged command carries its own output path (the vars were filled before it
+// was logged), so we pull every path that sits under this box's output folder
+// straight out of the command string and read it back.
+function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
+function outPathsInCmd(cmd) {
+  const base = outputDir()
+  if (!base) return []
+  const re = new RegExp(escapeRe(base) + "[^\\s\"'|;>()]*", 'g')
+  return [...new Set((cmd.match(re) || []))]
+}
+function readFirst(cands) {
+  for (const p of cands) { try { if (fs.existsSync(p) && fs.statSync(p).isFile()) return fs.readFileSync(p, 'utf8') } catch {} }
+  return ''
+}
+// paths worth a closer look get sorted to the top and marked "hot"
+const JUICY = /admin|login|logon|upload|backup|config|\.git|\bapi\b|dashboard|phpmyadmin|wp-admin|wp-login|robots|passw|secret|private|\bdev\b|\btest\b|portal|console|\.env|backup|\bdb\b|\bsql\b|phpinfo|server-status|\.bak|credential/i
+const MAX_FIND = 14
+function shortPath(p) {
+  let s = p
+  try { s = new URL(p).pathname + (new URL(p).search || '') } catch {}
+  s = s.replace(/\/+$/, '') || '/'
+  return s.length > 42 ? '…' + s.slice(-41) : s
+}
+function dirNodes(rows) {
+  // rows: { path, status }
+  const seen = new Set()
+  rows = rows.filter(r => { const k = r.path + r.status; if (seen.has(k)) return false; seen.add(k); return true })
+  rows.sort((a, b) => (JUICY.test(b.path) - JUICY.test(a.path)) || (a.status - b.status) || a.path.localeCompare(b.path))
+  const out = rows.slice(0, MAX_FIND).map(r => ({ label: shortPath(r.path), detail: String(r.status), hot: JUICY.test(r.path) }))
+  if (rows.length > MAX_FIND) out.push({ label: `+${rows.length - MAX_FIND} more`, detail: '', more: true })
+  return out
+}
+function parseFfufFindings(txt) {
+  let d; try { d = JSON.parse(txt) } catch { return [] }
+  return dirNodes((d.results || []).map(r => {
+    let p = r.url || ''
+    if (r.host) { try { if (new URL(r.url).hostname !== r.host) p = r.host } catch { p = r.host } }
+    return { path: p || (r.input && r.input.FUZZ) || '?', status: r.status }
+  }))
+}
+function parseGobusterFindings(txt) {
+  const rows = []
+  for (const l of txt.split('\n')) { const m = l.match(/^(.+?)\s+\(Status:\s*(\d+)\)/); if (m) rows.push({ path: m[1].replace(/^Found:\s*/, '').trim(), status: +m[2] }) }
+  return dirNodes(rows)
+}
+function parseFeroxFindings(txt) {
+  const rows = []
+  for (const l of txt.split('\n')) { const m = l.match(/^(\d{3})\s+\S+\s+\d+l\s+\d+w\s+\d+c\s+(\S+)/); if (m) rows.push({ path: m[2], status: +m[1] }) }
+  return dirNodes(rows)
+}
+function parseWhatwebFindings(txt) {
+  const out = []
+  for (const m of txt.matchAll(/([A-Za-z][\w-]*)\[([^\]]*)\]/g)) {
+    out.push({ label: m[1], detail: m[2] || '', hot: /wordpress|joomla|drupal|tomcat|jenkins|git|php/i.test(m[1]) })
+    if (out.length >= MAX_FIND) break
+  }
+  return out
+}
+function parsePrefixFindings(txt, re, hotRe) {
+  const out = []
+  for (let l of txt.split('\n')) {
+    l = l.trim()
+    if (!re.test(l)) continue
+    out.push({ label: l.length > 52 ? l.slice(0, 51) + '…' : l, detail: '', hot: hotRe ? hotRe.test(l) : false })
+    if (out.length >= MAX_FIND) break
+  }
+  return out
+}
+// shares seen in an enum4linux / smbmap capture (the common "Sharename  Type" blocks)
+function parseSharesFindings(txt) {
+  const out = []
+  for (const l of txt.split('\n')) {
+    const m = l.match(/^\s*([A-Za-z0-9_$.\- ]+?)\s+(Disk|IPC|Printer|IPC\$)\b/)
+    if (m && !/Sharename/i.test(l)) out.push({ label: m[1].trim(), detail: m[2], hot: !/IPC\$|print/i.test(m[1]) })
+    const nx = l.match(/^(?:READ|WRITE|READ,WRITE)\s+(\S+)/)
+    if (nx) out.push({ label: nx[1], detail: 'readable', hot: true })
+    if (out.length >= MAX_FIND) break
+  }
+  return out
+}
+// what a command found, as finding objects: { label, detail, hot?, more? }
+function findingsForCmd(cmd) {
+  const tool = cmdTool(cmd)
+  const outs = outPathsInCmd(cmd)
+  const txt = (extra = []) => readFirst([...extra, ...outs])
+  try {
+    if (tool.includes('ffuf')) return parseFfufFindings(readFirst(outs.filter(o => o.endsWith('.json')).concat(outs)))
+    if (tool.includes('gobuster')) return parseGobusterFindings(txt())
+    if (tool.includes('feroxbuster')) return parseFeroxFindings(txt())
+    if (tool.includes('whatweb')) return parseWhatwebFindings(txt())
+    if (tool.includes('wpscan')) return parsePrefixFindings(txt(), /^\[\+\]|^\[!\]/, /^\[!\]|vuln|cve/i)
+    if (tool.includes('nikto')) return parsePrefixFindings(txt(), /^\+ /, /osvdb|cve|vuln|interesting/i)
+    if (tool === 'nmap' && /\bvuln\b/.test(cmd)) return parsePrefixFindings(readFirst(outs.map(o => o + '.nmap').concat(outs)), /CVE-|VULNERABLE|\|_?\s/i, /vulnerable|cve/i).slice(0, MAX_FIND)
+    if (/enum4linux|smbmap|smbclient|nxc\s+smb/.test(cmd)) return parseSharesFindings(txt())
+  } catch {}
+  return []
+}
+function cmdTool(cmd) {
+  const toks = cmd.trim().split(/\s+/)
+  let i = 0
+  while (i < toks.length && (toks[i] === 'sudo' || /^[A-Za-z_][\w]*=/.test(toks[i]))) i++
+  return (toks[i] || '').split('/').pop().toLowerCase()
+}
+// the box's end goals, taken from its checklist (user flag / root / admin …)
+function objectiveNode() {
+  const b = cleanBox(readUserJson(boxFile(), {}))
+  const goals = (b.checklist || []).filter(c => /flag|\broot\b|\buser\b|administrator|foothold|privilege|priv\s*esc/i.test(c.text))
+  if (!goals.length) return null
+  return { id: 'goal', kind: 'goal', children: goals.map((c, i) => ({ id: 'goal:' + i, kind: 'goalitem', label: c.text, done: !!c.done })) }
+}
+function buildTree() {
+  const dir = workspaceDir()
+  if (!dir) return null
+  const label = state.target || state.domain || '(no target)'
+  const root = { id: 'root', kind: 'root', label, domain: state.domain || '', children: [] }
+
+  // open services from every nmap XML in the box (reuses the report parser)
+  const services = []
+  const seen = new Set()
+  const ndir = path.join(outputDir() || '', 'nmap')
+  if (outputDir() && fs.existsSync(ndir)) {
+    const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, e.name)
+      if (e.isDirectory()) walk(full)
+      else if (e.name.endsWith('.xml')) { try { for (const s of parseNmapServices(fs.readFileSync(full, 'utf8'), state.target)) if (!seen.has(s.port)) { seen.add(s.port); services.push(s) } } catch {} }
+    } }
+    try { walk(ndir) } catch {}
+  }
+  const portNodes = {}        // portNum -> node
+  const svcByNum = {}         // portNum -> service name (lower-case)
+  for (const s of services) {
+    const num = parseInt(s.port)
+    const n = { id: 'port:' + s.port, kind: 'port', label: s.port, service: s.service || '', version: s.version || '', children: [] }
+    portNodes[num] = n
+    svcByNum[num] = (s.service || '').toLowerCase()
+    root.children.push(n)
+  }
+
+  // the command log -> a branch under the port each command acts on
+  const log = Array.isArray(readUserJson(logFile(), [])) ? readUserJson(logFile(), []) : []
+  const hostNode = { id: 'host', kind: 'host', children: [] }
+  const findKids = (cmd, cmdId) => findingsForCmd(cmd).map((f, fi) => ({
+    id: cmdId + ':f' + fi, kind: 'find', label: f.label, detail: f.detail || '', hot: !!f.hot, more: !!f.more
+  }))
+  const addCmd = (parent, e) => {
+    const existing = parent.children.find(c => c.kind === 'cmd' && c.cmd === e.cmd)
+    if (existing) {
+      existing.count++
+      existing.t = Math.max(existing.t, e.t)
+      existing.children = findKids(e.cmd, existing.id)   // re-read: a re-run may have found more
+      return
+    }
+    const id = 'cmd:' + e.t + ':' + parent.children.length
+    parent.children.push({ id, kind: 'cmd', cmd: e.cmd, t: e.t, count: 1, children: findKids(e.cmd, id) })
+  }
+  for (const e of log) {
+    if (!e || !e.cmd) continue
+    const num = portForCmd(e.cmd, portNodes, svcByNum)
+    addCmd(num && portNodes[num] ? portNodes[num] : hostNode, e)
+  }
+  if (hostNode.children.length) root.children.push(hostNode)
+  const goal = objectiveNode()
+  if (goal) root.children.push(goal)
+  return root
+}
+ipcMain.handle('build-tree', () => (state.workspace ? buildTree() : null))
+
 ipcMain.handle('build-report', () => (state.workspace ? reportMarkdown(collectReport()) : ''))
 ipcMain.handle('export-report', async (ev, format) => {
   const dir = workspaceDir()
@@ -617,7 +912,7 @@ const TOOL_CHECKS = {
   ftp:          { bins: ['ftp'], pkg: { pacman: 'inetutils', apt: 'ftp', dnf: 'ftp', zypper: 'ftp' } },
   shells:       { bins: ['nc'], pkg: { pacman: 'openbsd-netcat', apt: 'netcat-openbsd', dnf: 'nmap-ncat', zypper: 'netcat-openbsd', apk: 'netcat-openbsd' }, note: 'Responder: pipx install responder' },
   burpsuite:    { bins: ['burpsuite', 'burpsuite-pro'], any: true, note: 'download from portswigger.net/burp   # or AUR: yay -S burpsuite' },
-  kerbrute:     { bins: ['kerbrute'], note: 'go install github.com/ ... /kerbrute@latest   # or a release from github.com/ropnop/kerbrute' },
+  kerbrute:     { bins: ['kerbrute'], note: 'go install github.com/ropnop/kerbrute@latest   # or a release from github.com/ropnop/kerbrute' },
   bloodhound:   { bins: ['bloodhound-python'], note: 'pipx install bloodhound' },
   // privesc / winpe are "run on the victim" helpers (linpeas, winPEAS, sudo -l,
   // whoami) — nothing for the attacker box to install, so don't nag about them.
@@ -654,7 +949,7 @@ function buildHint(def) {
 // file by hand
 function requiredToolGroups() {
   const starter = readJson(path.join(LIB, 'examples.json'), { examples: [] })
-  const mine = readJson(MY, { examples: [] })
+  const mine = readUserJson(MY, { examples: [] })
   const names = new Set()
   for (const ex of [...(starter.examples || []), ...(mine.examples || [])]) {
     if (ex.tool) names.add(ex.tool)
@@ -703,6 +998,18 @@ function copyToClipboard(text) {
   })
 }
 ipcMain.handle('copy-text', (ev, text) => copyToClipboard(text))
+// read the clipboard the same way (wl-paste / xclip), for right-click paste
+function readClipboard() {
+  const isWayland = process.env.XDG_SESSION_TYPE === 'wayland' || !!process.env.WAYLAND_DISPLAY
+  const candidates = isWayland
+    ? [['wl-paste', ['--no-newline']]]
+    : [['xclip', ['-selection', 'clipboard', '-o']], ['xsel', ['--clipboard', '--output']]]
+  for (const [cmd, args] of candidates) {
+    try { return execFileSync(cmd, args, { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }) } catch {}
+  }
+  return ''
+}
+ipcMain.handle('paste-text', () => readClipboard())
 
 // ---- vpn (HTB/THM use OpenVPN or WireGuard — tun*/tap*/wg* interfaces) ----
 const VPN_IFACE_RE = /^(tun|tap|wg|ppp)\d*$/

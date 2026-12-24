@@ -14,21 +14,21 @@
   <header id="topbar">
     <div class="brand">
       <span class="brand-mark"></span>
-      <span class="brand-text">RED<b>DASH</b></span>
+      <span class="brand-text">Red<b>Dash</b></span>
     </div>
 
     <div class="seg target-seg">
-      <span class="seg-label">TARGET</span>
+      <span class="seg-label">Target</span>
       <input id="in-target" placeholder="10.10.10.5" spellcheck="false">
       <span class="seg-sep">/</span>
       <input id="in-domain" placeholder="lame.htb" spellcheck="false">
-      <button id="btn-set-target" class="seg-btn" title="Set target (Enter)">SET</button>
+      <button id="btn-set-target" class="seg-btn" title="Set target (Enter)">Set</button>
     </div>
 
     <div class="seg ports-seg">
-      <span class="seg-label">PORTS</span>
+      <span class="seg-label">Ports</span>
       <input id="in-ports" placeholder="auto from nmap" spellcheck="false" disabled>
-      <button id="btn-ports-auto" class="seg-btn" title="Fill ports from this box's nmap scans" disabled>AUTO</button>
+      <button id="btn-ports-auto" class="seg-btn" title="Fill ports from this box's nmap scans" disabled>Auto</button>
     </div>
 
     <div class="spacer"></div>
@@ -38,31 +38,37 @@
     </button>
 
     <div class="seg box-seg">
-      <span class="seg-label">BOX</span>
+      <span class="seg-label">Box</span>
       <select id="sel-workspace"></select>
-      <button id="btn-new-workspace" class="seg-btn" title="New box">+ NEW</button>
-      <button id="btn-delete-workspace" class="seg-btn danger" title="Delete this box">DEL</button>
+      <button id="btn-new-workspace" class="seg-btn" title="New box">+ New</button>
+      <button id="btn-delete-workspace" class="seg-btn danger" title="Delete this box" aria-label="Delete this box"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
     </div>
 
-    <button id="btn-report" class="icon-btn" title="Export a report for this box">⎙</button>
-    <button id="btn-toolbox" class="icon-btn" title="Toolbox — reverse shells &amp; hash ID">⚒</button>
-    <button id="btn-reload" class="icon-btn" title="Reload the app (restarts the shell)">⟳</button>
+    <button id="btn-map" class="icon-btn map-open-btn" title="Attack map — the whole box as a tree (Ctrl+Shift+M)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="5" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M7.5 12h3c3 0 2-7 6-7M10.500 12c3 0 2 7 6 7"/></svg>Map</button>
+    <button id="btn-report" class="icon-btn" title="Export a report for this box"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6v18h12V7zM14 3v4h4M9 12h6M9 16h6"/></svg></button>
+    <button id="btn-toolbox" class="icon-btn" title="Toolbox — reverse shells &amp; hash ID"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.500 6.500a4 4 0 0 1 5-3.500l-2.500 2.500 1.500 1.500L21 4.500a4 4 0 0 1-5.500 5L7 18a2 2 0 0 1-3-3l8.500-8.500"/></svg></button>
+    <button id="btn-reload" class="icon-btn" title="Reload the app (restarts the shell)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg></button>
   </header>
 
   <!-- MIDDLE: examples | terminal | output -->
   <main id="middle">
     <aside id="left" class="panel">
       <div class="panel-head">
-        <span class="panel-title">PLAYBOOK</span>
+        <span class="panel-title">Playbook</span>
         <span id="ex-count" class="count"></span>
         <span class="spacer"></span>
-        <button id="btn-collapse-all" class="mini ghost" title="Collapse / expand all">⇕</button>
-        <button id="btn-add-example" class="mini" title="Add your own command">+ ADD</button>
+        <button id="btn-collapse-all" class="mini ghost" title="Collapse / expand all"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg></button>
+        <button id="btn-add-example" class="mini" title="Add your own command">+ Add</button>
       </div>
       <div class="search">
-        <span class="search-icon">⌕</span>
+        <span class="search-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.500-4.500"/></svg></span>
         <input id="ex-filter" placeholder="filter commands" spellcheck="false">
-        <kbd>Ctrl⇧K</kbd>
+        <kbd>Ctrl+Shift+K</kbd>
+      </div>
+      <div id="focus-bar" class="hidden">
+        <span class="focus-icon">◉</span>
+        <span id="focus-text"></span>
+        <button id="focus-clear" class="mini ghost" title="Show all commands again">clear</button>
       </div>
       <div id="examples"></div>
     </aside>
@@ -71,7 +77,6 @@
     <section id="center">
       <div id="term-frame">
         <div id="term-header">
-          <span class="term-dots"><i></i><i></i><i></i></span>
           <div id="term-tabs"></div>
           <button id="term-add" class="term-add" title="New terminal (Ctrl+Shift+T)">+</button>
           <span class="spacer"></span>
@@ -85,19 +90,19 @@
     <aside id="right" class="panel">
       <div class="panel-head tabs-head">
         <span class="tabs">
-          <button id="tab-output" class="tab active">OUTPUT</button>
-          <button id="tab-notes" class="tab">NOTES</button>
-          <button id="tab-loot" class="tab">LOOT</button>
-          <button id="tab-creds" class="tab">CREDS<span id="cred-count" class="tab-count hidden"></span></button>
-          <button id="tab-checklist" class="tab">CHECK<span id="check-count" class="tab-count hidden"></span></button>
-          <button id="tab-log" class="tab">LOG<span id="log-count" class="tab-count hidden"></span></button>
+          <button id="tab-output" class="tab active">Output</button>
+          <button id="tab-notes" class="tab">Notes</button>
+          <button id="tab-loot" class="tab">Loot</button>
+          <button id="tab-creds" class="tab">Creds<span id="cred-count" class="tab-count hidden"></span></button>
+          <button id="tab-checklist" class="tab">Check<span id="check-count" class="tab-count hidden"></span></button>
+          <button id="tab-log" class="tab">Log<span id="log-count" class="tab-count hidden"></span></button>
         </span>
         <span class="spacer"></span>
         <span id="note-saved-msg" class="saved hidden">saved</span>
-        <button id="btn-refresh-output" class="mini ghost" title="Refresh">⟳</button>
       </div>
 
       <div id="output-pane">
+        <div class="list-head"><span>Files</span><span class="spacer"></span><button id="btn-refresh-output" class="mini ghost" title="Refresh"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg></button></div>
         <div id="output-list"></div>
         <div id="output-view-head" class="hidden">
           <span id="output-view-name"></span>
@@ -116,7 +121,7 @@
           <input id="cred-pass" placeholder="password" spellcheck="false">
           <input id="cred-hash" placeholder="NT hash" spellcheck="false">
           <input id="cred-note" placeholder="found where? (optional)" spellcheck="false">
-          <button id="cred-add" class="mini">+ ADD</button>
+          <button id="cred-add" class="mini">+ Add</button>
         </div>
         <div class="cred-help">Click a cred to <b>use</b> it — it fills <span class="var">&lt;user&gt;</span> <span class="var">&lt;pass&gt;</span> <span class="var">&lt;hash&gt;</span> in the playbook. Click again to stop.</div>
         <div id="cred-list"></div>
@@ -125,9 +130,9 @@
       <div id="checklist-pane" class="hidden">
         <div class="check-form">
           <input id="check-input" placeholder="add a step…" spellcheck="false">
-          <button id="check-add" class="mini">+ ADD</button>
+          <button id="check-add" class="mini">+ Add</button>
         </div>
-        <div id="check-progress"><div id="check-bar"></div><span id="check-label"></span></div>
+        <div id="check-progress"><div id="check-track"><div id="check-bar"></div></div><span id="check-label"></span></div>
         <div id="check-list"></div>
         <div class="check-foot"><button id="check-reset" class="mini ghost" title="Restore the default steps for this box">Reset to default</button></div>
       </div>
@@ -151,7 +156,7 @@
       </button>
       <div id="setup-dropdown" class="hidden">
         <div class="setup-dropdown-head">
-          <span class="panel-title">SETUP</span>
+          <span class="panel-title">Setup</span>
           <span class="spacer"></span>
           <button id="btn-undismiss" class="mini ghost hidden">Show dismissed</button>
           <button id="btn-recheck" class="mini ghost">Re-check</button>
@@ -171,7 +176,7 @@
     <span class="sb-sep"></span>
     <span id="sb-files" class="sb-item"></span>
     <span class="spacer"></span>
-    <span class="sb-item faint">click a command → it lands in the shell, you press Enter</span>
+    <span class="sb-item faint sb-hint">click a command → it lands in the shell, you press Enter</span>
     <span class="sb-sep"></span>
     <button id="btn-fx" class="on" title="Glow, scanlines and motion — turn off if it feels slow or distracting">FX</button>
     <span class="sb-sep"></span>
@@ -236,10 +241,10 @@
         <h3>Toolbox</h3>
         <span class="spacer"></span>
         <span class="tb-tabs">
-          <button id="tb-tab-shell" class="tab active">REVERSE SHELL</button>
-          <button id="tb-tab-hash" class="tab">HASH ID</button>
+          <button id="tb-tab-shell" class="tab active">Reverse shell</button>
+          <button id="tb-tab-hash" class="tab">Hash ID</button>
         </span>
-        <button id="tb-close" class="icon-btn" title="Close (Esc)">✕</button>
+        <button id="tb-close" class="icon-btn" title="Close (Esc)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
 
       <div id="tb-shell">
@@ -293,7 +298,7 @@
         <h3>Report</h3>
         <span class="faint" id="report-sub"></span>
         <span class="spacer"></span>
-        <button id="report-close" class="icon-btn" title="Close (Esc)">✕</button>
+        <button id="report-close" class="icon-btn" title="Close (Esc)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
       <div class="report-preview"><pre id="report-text"></pre></div>
       <div class="modal-buttons left">
@@ -303,6 +308,27 @@
         <button id="report-copy" class="mini ghost">Copy Markdown</button>
       </div>
       <div id="report-result" class="report-result hidden"></div>
+    </div>
+  </div>
+
+  <!-- Attack map: full-window view -->
+  <div id="map-screen" class="hidden">
+    <header id="map-top">
+      <span class="map-brand"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="5" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M7.5 12h3c3 0 2-7 6-7M10.500 12c3 0 2 7 6 7"/></svg>Attack map</span>
+      <span id="map-target" class="map-target"></span>
+      <span class="spacer"></span>
+      <span class="map-legend">
+        <span class="lg lg-port">port</span>
+        <span class="lg lg-cmd">step</span>
+        <span class="lg lg-find">finding</span>
+        <span class="lg lg-goal">goal</span>
+      </span>
+      <button id="map-refresh" class="mini ghost" title="Rebuild from the latest scans">Refresh</button>
+      <button id="map-close" class="icon-btn" title="Close (Esc / M)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </header>
+    <div id="map-body">
+      <div id="map-scroll"><div class="empty">Loading…</div></div>
+      <aside id="map-inspector"><div class="empty">Click a node to see details and what to do next.</div></aside>
     </div>
   </div>
 

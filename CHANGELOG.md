@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.5.0
+
+### Changed
+- **New look**: calm rounded panels, clearer text and line icons, with red kept for what's active. Interface text uses a plain sans font; commands and output stay monospace. The scanlines and text glow are gone.
+- Commands wrap between words instead of in the middle of them.
+- The Log tab is no longer cut off, and the top bar fits narrower windows.
+
+### Fixed
+- **Pasting into the terminal** no longer comes out garbled or offset from the prompt. Ctrl+V's own keypress was reaching zsh as ^V ("type the next key literally"), and the shell was told it was an old 8-colour `xterm-color` terminal; it's now `xterm-256color` with truecolor. The terminal also re-measures once its font loads.
+- Right-click in the terminal pastes when nothing is selected.
+- **Each box remembers its own target.** Switching box used to keep the previous box's IP and domain, so a command could go to the wrong machine. The open box keeps the target you had; other existing boxes start empty until you set theirs once.
+- Choosing "no box" in the box list now really leaves the box; before, notes kept saving to the old one.
+- Creds, notes, checklist and log are saved safely: a crash mid-save can't leave a half-written file, and a damaged file is set aside as `*.broken-…` instead of being overwritten.
+- Reloading the window no longer lets the old terminal's exit close the new one.
+- Closing the window while a terminal is still printing no longer risks an error.
+- The checklist progress bar shows real progress; it always looked full.
+- Kerbrute's install hint is a command that works.
+- Service versions with `&` and similar characters show correctly in the map and reports.
+
+### Added
+- **Works without a box** — with no box picked (HTB Academy lessons, practice), Notes, Loot, Creds, Checklist and the command Log all work and save to a shared scratch space instead of being locked. Output, Map and Report still need a box.
+- Right-click in the terminal copies the selection; copying now shows a "Copied" toast.
+- **Attack Map** — a full-window view (◈ MAP in the top bar, or Ctrl+Shift+M) that draws the whole box as a tree so you can see where you are and where to go next. It's all derived from the box's nmap scans, its command log and the files those commands wrote, so it fills in by itself as you work — nothing extra to maintain.
+  - **Target → ports → steps → findings.** The target is the root; each open port (service + version) branches off it; every command you ran branches off the port it acts on; and what each command *found* branches off the command.
+  - **Findings are parsed from each step's output:** ffuf / gobuster / feroxbuster discovered paths (interesting ones — admin, upload, `.git`, … — float to the top and glow), whatweb technologies, wpscan and nikto findings, nmap `--script vuln` hits, and SMB shares. 
+  - **Objective lane** — your box's goals (user flag, foothold, privesc, root/admin) sit off the root and light up green as you tick them off in the CHECK tab.
+  - **Click any node to inspect it and act:** a port lists the next steps for that service (click one to send it to the terminal) and aims the playbook at it; a step shows its full command with *run again*; a finding offers *copy* and a prefilled deeper scan (curl / ffuf under that path).
+  - Each logged command finds its port automatically: an explicit `:PORT` in a URL wins; otherwise the tool points at a service (`smbclient` → SMB, `wpscan` → http, `ldapsearch` → LDAP, …). Whole-host scans like plain nmap, and anything that can't be placed, sit under a **host** node.
+
 ## 0.4.1
 
 ### Fixed

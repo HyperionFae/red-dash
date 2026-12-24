@@ -2,3 +2,4 @@ node_modules/
 workspaces/
 state.json
 dist/
+scratch/

@@ -35,6 +35,7 @@ Stop digging through folders, re-running scans just to look at the results again
 **See**
 - 📊 **Parsed output**: nmap, ffuf, gobuster, feroxbuster, nikto, wpscan and whatweb results become clean tables, live while the scan runs
 - 🔌 **Auto ports**: open ports from your nmap scans fill `{PORTS}` for the next scan automatically
+- 🌳 **Attack Map** (full-window): the whole box as a tree — target → open ports → the steps you ran → what each step found (paths, tech, vulns, shares), with your goals lit up as you tick them off. Click any node to inspect it and fire off the next step
 - 🔑 **Creds tab**: save users, passwords and NT hashes; click one and every login command fills itself in (pass-the-hash too). Passwords stay masked on screen
 
 **Keep track**
@@ -47,7 +48,7 @@ Stop digging through folders, re-running scans just to look at the results again
 - 🛰️ **VPN status**: shows your HTB/THM VPN IP, click to copy
 
 **Looks**
-- ✨ **Cyber HUD** theme with glow, glass panels and scanlines. Too much? The **FX** button turns effects off
+- ✨ **Calm dark look**: rounded panels, clear text, red only where it matters. The **FX** button turns the soft glow and motion off
 
 <img src="docs/creds.png" alt="Creds tab: pick a cred and every login command fills itself in" width="100%">
 
@@ -66,6 +67,13 @@ Grab the latest from **[Releases](https://github.com/HyperionFae/red-dash/releas
 
 Then open **Red Dash** from your app menu. Your boxes, notes and creds are kept in `~/.config/red-dash`.
 
+> **AppImage: install it with `install.sh`** instead of running it directly. It unpacks Red Dash into `~/.local/share/red-dash`, adds it to your app menu, and avoids a crash (SIGBUS) when Red Dash quits or is updated while open:
+> ```bash
+> curl -LO https://raw.githubusercontent.com/HyperionFae/red-dash/main/install.sh
+> bash install.sh red-dash-x.y.z-x86_64.AppImage
+> ```
+> Run it again with a newer AppImage to update; the last 2 versions are kept.
+
 > The AppImage needs FUSE. On Ubuntu 24.04+ AppImages can also be blocked by AppArmor's user-namespace rule. If it won't start, use the `.deb`.
 
 ### From source
@@ -79,14 +87,16 @@ npm install
 npm start
 ```
 
-`./install-launcher.sh` adds it to your app menu; `./launch.sh` starts it detached from the terminal. If the terminal ever fails to start after an upgrade, run `npm run setup`. Running from source keeps your data inside the repo folder (git-ignored).
+To install your own build: `npm run dist`, then `./install.sh` (it picks the newest AppImage in `dist/`).
+
+`./install-launcher.sh` instead adds the source checkout to your app menu; `./launch.sh` starts it detached from the terminal. If the terminal ever fails to start after an upgrade, run `npm run setup`. Running from source keeps your data inside the repo folder (git-ignored).
 
 ---
 
 ## Use it
 
-1. **Set a target**: IP (and domain if there is one), press Enter
-2. **New box**: one per machine you're working on
+1. **New box**: one per machine you're working on
+2. **Set its target**: IP (and domain if there is one), press Enter. Each box remembers its own
 3. **Click a playbook command**: it drops into the terminal, press Enter
 4. **Read the results** on the right: parsed tables, no re-running
 5. **Found creds?** Add them in the **Creds** tab and every login command fills itself in
