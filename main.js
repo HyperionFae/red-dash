@@ -270,6 +270,7 @@ ipcMain.handle('new-workspace', (ev, name) => {
 })
 ipcMain.handle('set-workspace', (ev, name) => {
   name = safeName(name)
+  const changed = state.workspace !== name
   state.workspace = name
   loadBoxTarget()
   saveState(state)
@@ -278,9 +279,10 @@ ipcMain.handle('set-workspace', (ev, name) => {
   // Ctrl+U first: wipe anything sitting un-run at the prompt (e.g. a playbook
   // command that was clicked but not entered) — otherwise the cd gets glued
   // onto the end of it and the Enter runs that half-typed command. Only the
+  // (On launch the shell already starts in the box, so there's nothing to do.)
   // active tab follows the box; other tabs (e.g. a listener) stay put.
   const activeShell = shells.get(activeShellId)
-  if (activeShell && dir) activeShell.write(`\x15cd "${dir}"\n`)
+  if (activeShell && dir && changed) activeShell.write(`\x15cd "${dir}"\n`)
   startWatching()
   return { workspace: name, outputDir: outputDir() }
 })

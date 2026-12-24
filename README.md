@@ -48,7 +48,7 @@ Stop digging through folders, re-running scans just to look at the results again
 - 🛰️ **VPN status**: shows your HTB/THM VPN IP, click to copy
 
 **Looks**
-- ✨ **Cyber HUD** theme with glow, glass panels and scanlines. Too much? The **FX** button turns effects off
+- ✨ **Calm dark look**: rounded panels, clear text, red only where it matters. The **FX** button turns the soft glow and motion off
 
 <img src="docs/creds.png" alt="Creds tab: pick a cred and every login command fills itself in" width="100%">
 

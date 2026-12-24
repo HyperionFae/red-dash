@@ -19,10 +19,10 @@ const TERM_OPTS = {
   lineHeight: 1.2,
   fontFamily: '"JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, monospace',
   theme: {
-    background: '#08080b',
+    background: '#0e0e13',
     foreground: '#e4e4ec',
-    cursor: '#ff3b5c',
-    cursorAccent: '#08080b',
+    cursor: '#ff4d6a',
+    cursorAccent: '#0e0e13',
     selectionBackground: 'rgba(255, 59, 92, 0.28)',
     black: '#15151d',
     red: '#ff3b5c',
@@ -166,6 +166,7 @@ function renderTermTabs() {
     tab.onclick = () => activateTerm(id)
     bar.appendChild(tab)
   }
+  bar.querySelector('.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
 }
 
 function fitActive() {
@@ -237,8 +238,8 @@ function toast(msg) {
 // ---------- RESIZABLE PANELS ----------
 const root = document.documentElement
 function applyWidths() {
-  root.style.setProperty('--left-w', prefs.get('leftW', 300) + 'px')
-  root.style.setProperty('--right-w', prefs.get('rightW', 380) + 'px')
+  root.style.setProperty('--left-w', prefs.get('leftW', 310) + 'px')
+  root.style.setProperty('--right-w', prefs.get('rightW', 410) + 'px')
 }
 applyWidths()
 for (const handle of document.querySelectorAll('.resizer')) {
@@ -246,7 +247,7 @@ for (const handle of document.querySelectorAll('.resizer')) {
     e.preventDefault()
     const side = handle.dataset.side
     const startX = e.clientX
-    const startW = prefs.get(side === 'left' ? 'leftW' : 'rightW', side === 'left' ? 300 : 380)
+    const startW = prefs.get(side === 'left' ? 'leftW' : 'rightW', side === 'left' ? 310 : 410)
     handle.classList.add('dragging')
     document.body.classList.add('resizing')
     const move = (ev) => {
@@ -265,7 +266,7 @@ for (const handle of document.querySelectorAll('.resizer')) {
     window.addEventListener('mouseup', up)
   })
   handle.addEventListener('dblclick', () => {
-    prefs.set(handle.dataset.side === 'left' ? 'leftW' : 'rightW', handle.dataset.side === 'left' ? 300 : 380)
+    prefs.set(handle.dataset.side === 'left' ? 'leftW' : 'rightW', handle.dataset.side === 'left' ? 310 : 410)
     applyWidths()
   })
 }
@@ -1266,7 +1267,7 @@ async function renderMap() {
     scroll.innerHTML = '<div class="empty big">Nothing to map yet.<br>Set a target and run an nmap scan from the playbook — open ports, the steps you take, and what they find all branch out here.</div>'
     return
   }
-  const COL = 200, ROW = 44, PADX = 18, PADY = 18, NODEW = 172, NODEH = 36
+  const COL = 236, ROW = 54, PADX = 24, PADY = 24, NODEW = 190, NODEH = 44
   let rowCounter = 0, maxDepth = 0
   const place = (node, depth) => {
     node.depth = depth; maxDepth = Math.max(maxDepth, depth)

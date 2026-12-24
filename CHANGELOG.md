@@ -2,6 +2,11 @@
 
 ## 0.5.0
 
+### Changed
+- **New look**: calm rounded panels, clearer text and line icons, with red kept for what's active. Interface text uses a plain sans font; commands and output stay monospace. The scanlines and text glow are gone.
+- Commands wrap between words instead of in the middle of them.
+- The Log tab is no longer cut off, and the top bar fits narrower windows.
+
 ### Fixed
 - **Pasting into the terminal** no longer comes out garbled or offset from the prompt. Ctrl+V's own keypress was reaching zsh as ^V ("type the next key literally"), and the shell was told it was an old 8-colour `xterm-color` terminal; it's now `xterm-256color` with truecolor. The terminal also re-measures once its font loads.
 - Right-click in the terminal pastes when nothing is selected.
@@ -10,6 +15,7 @@
 - Creds, notes, checklist and log are saved safely: a crash mid-save can't leave a half-written file, and a damaged file is set aside as `*.broken-…` instead of being overwritten.
 - Reloading the window no longer lets the old terminal's exit close the new one.
 - Closing the window while a terminal is still printing no longer risks an error.
+- The checklist progress bar shows real progress; it always looked full.
 - Kerbrute's install hint is a command that works.
 - Service versions with `&` and similar characters show correctly in the map and reports.
 
